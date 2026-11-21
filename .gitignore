@@ -13,3 +13,9 @@ data/backups/
 .vscode/
 .gemini/
 .agents/
+.venv-termux/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk

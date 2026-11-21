@@ -1,0 +1,77 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+def syncedPythonDir = file("$buildDir/generated/python_sources")
+
+tasks.register("syncMahjongPythonSources", Sync) {
+    from(rootProject.file("..")) {
+        include "app.py"
+        include "run_server.py"
+        include "backend/**"
+        include "templates/**"
+        include "static/**"
+        exclude "**/__pycache__/**"
+        exclude "**/*.pyc"
+    }
+    into(syncedPythonDir)
+}
+
+android {
+    namespace 'com.twmahjong.server'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.twmahjong.server"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+
+        ndk {
+            abiFilters "arm64-v8a", "armeabi-v7a", "x86_64"
+        }
+
+        chaquopy {
+            defaultConfig {
+                version "3.10"
+                pip {
+                    install "Flask==3.1.2"
+                    install "Flask-SocketIO==5.5.1"
+                    install "simple-websocket==1.1.0"
+                }
+                pyc {
+                    src false
+                    pip false
+                }
+                extractPackages "templates", "static", "backend"
+            }
+        }
+    }
+
+    chaquopy {
+        sourceSets {
+            getByName("main") {
+                srcDir(syncedPythonDir)
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.configureEach { task ->
+    if ((task.name.contains("Python") || task.name == "preBuild") && task.name != "syncMahjongPythonSources") {
+        task.dependsOn("syncMahjongPythonSources")
+    }
+}

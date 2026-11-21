@@ -122,3 +122,38 @@
     transform: translateY(-8px) translateZ(10px);
 }
 
+@media (max-width: 960px), (max-height: 560px) {
+    .tile {
+        width: 30px;
+        height: 44px;
+        border-radius: 5px;
+        font-size: 13px;
+    }
+
+    .tile-small {
+        width: 21px;
+        height: 29px;
+        border-radius: 4px;
+        font-size: 10px;
+    }
+
+    .tile.selectable:hover,
+    .tile.selected {
+        transform: translateY(-7px);
+    }
+}
+
+@media (max-width: 680px) {
+    .tile {
+        width: 24px;
+        height: 36px;
+        font-size: 11px;
+    }
+
+    .tile-small {
+        width: 18px;
+        height: 25px;
+        font-size: 9px;
+    }
+}
+

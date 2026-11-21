@@ -153,6 +153,10 @@
                             <input id="input-room-code" type="text" inputmode="numeric" maxlength="6" placeholder="房號">
                             <button id="btn-custom-join" type="button">加入</button>
                         </div>
+                        <div id="home-lan-share" class="lan-share-box hidden">
+                            <span id="home-lan-url">http://127.0.0.1:5001/</span>
+                            <button id="btn-copy-home-lan" class="secondary-button" type="button">複製區網網址</button>
+                        </div>
                     </article>
 
                     <article class="home-card social-card">
@@ -191,9 +195,14 @@
                     <strong id="lobby-room-id">------</strong>
                 </header>
                 <div id="lobby-room-settings" class="lobby-room-settings"></div>
+                <div id="lobby-lan-share" class="lan-share-box hidden">
+                    <span id="lobby-lan-url">http://127.0.0.1:5001/</span>
+                    <button id="btn-copy-lobby-lan" class="secondary-button" type="button">複製邀請網址</button>
+                </div>
                 <div id="lobby-player-list" class="lobby-list"></div>
                 <div id="lobby-status" class="lobby-status"></div>
                 <div class="lobby-room-actions">
+                    <button id="lobby-fill-ai-button" class="test-room-btn hidden" type="button">補滿 AI 開局</button>
                     <button id="lobby-dissolve-room-button" class="danger-room-button hidden" type="button">解散房間</button>
                     <button id="lobby-leave-room-button" class="danger-room-button" type="button">退出房間</button>
                 </div>
@@ -354,6 +363,7 @@
     <div id="orientation-warning" aria-hidden="true">
         <strong>請旋轉手機</strong>
         <span>橫向畫面比較適合牌桌操作</span>
+        <button id="orientation-dismiss-btn" class="secondary-button" type="button">繼續直向遊玩</button>
     </div>
 
     <script src="{{ url_for('static', filename='js/socket.io.js') }}"></script>

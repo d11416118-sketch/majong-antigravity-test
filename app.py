@@ -3,12 +3,13 @@ import binascii
 import os
 import random
 import re
+import socket
 import string
 import sys
 import time
 from typing import Dict, List, Optional
 
-from flask import Flask, render_template, request
+from flask import Flask, jsonify, render_template, request
 from flask_socketio import SocketIO, emit, join_room
 
 from backend.accounts import (
@@ -31,7 +32,13 @@ CHAT_SOCKET_BUFFER_BYTES = 16 * 1024 * 1024
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "tw-mahjong-dev")
-socketio = SocketIO(app, cors_allowed_origins="*", max_http_buffer_size=CHAT_SOCKET_BUFFER_BYTES)
+_async_mode = (os.environ.get("MAHJONG_ASYNC_MODE") or "").strip() or None
+socketio = SocketIO(
+    app,
+    cors_allowed_origins="*",
+    max_http_buffer_size=CHAT_SOCKET_BUFFER_BYTES,
+    async_mode=_async_mode,
+)
 account_manager = AccountManager()
 
 rooms: Dict[str, Dict] = {}
@@ -85,6 +92,53 @@ def service_worker():
     return response
 
 
+def get_lan_ips() -> List[str]:
+    ips = set()
+    extra = os.environ.get("MAHJONG_EXTRA_LAN_IPS", "")
+    for item in extra.split(","):
+        candidate = item.strip()
+        if candidate and not candidate.startswith("127."):
+            ips.add(candidate)
+
+    try:
+        for item in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(item[4][0])
+    except OSError:
+        pass
+
+    for target in (("8.8.8.8", 80), ("192.168.1.1", 80), ("192.168.43.1", 80)):
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(target)
+            ips.add(probe.getsockname()[0])
+        except OSError:
+            pass
+        finally:
+            probe.close()
+
+    return sorted(ip for ip in ips if ip and not ip.startswith("127.") and not ip.startswith("0."))
+
+
+def server_info_payload() -> Dict:
+    port = int(os.environ.get("PORT", "5001"))
+    lan_ips = get_lan_ips()
+    return {
+        "port": port,
+        "lan_ips": lan_ips,
+        "lan_urls": [f"http://{ip}:{port}/" for ip in lan_ips],
+        "local_url": f"http://127.0.0.1:{port}/",
+    }
+
+
+@app.route("/api/server-info")
+def api_server_info():
+    return jsonify(server_info_payload())
+
+
+def is_bot_uid(uid: Optional[str]) -> bool:
+    return bool(uid and str(uid).startswith("bot_"))
+
+
 @socketio.on("register_account")
 def handle_register_account(data):
     try:
@@ -131,6 +185,8 @@ def handle_create_room(data):
     active_room_id = rooms_by_uid.get(account["id"])
     if active_room_id and active_room_id in rooms and rooms[active_room_id]["state"] != "ENDED":
         rejoin_room(account, active_room_id)
+        if bool((data or {}).get("fill_ai")) and rooms[active_room_id]["state"] == "LOBBY":
+            fill_room_with_ai_bots(active_room_id)
         return
 
     remove_from_matchmaking(account["id"])
@@ -145,6 +201,31 @@ def handle_create_room(data):
 
     join_room_logic(account, room_id)
     emit("room_created", room_public_info(room_id))
+    if bool((data or {}).get("fill_ai")):
+        fill_room_with_ai_bots(room_id)
+
+
+@socketio.on("fill_ai_bots")
+def handle_fill_ai_bots(_data):
+    account = require_account()
+    if not account:
+        return
+
+    room = get_room_by_uid(account["id"])
+    if not room:
+        emit_error("Join a room first")
+        return
+
+    room_id = room["game"].room_id
+    if room.get("mode") != "custom" or room.get("host_uid") != account["id"]:
+        emit_error("Only the custom-room host can add AI players")
+        return
+
+    if room["state"] != "LOBBY":
+        emit_error("Game already started")
+        return
+
+    fill_room_with_ai_bots(room_id)
 
 
 @socketio.on("join_room")
@@ -644,6 +725,7 @@ def emit_auth_success(account: Dict) -> None:
             "social": account_manager.get_social_summary(account["id"], online_account_ids()),
             "token": account["token"],
             "active_room_id": account.get("active_room_id"),
+            "server_info": server_info_payload(),
         },
     )
 
@@ -1042,6 +1124,47 @@ def join_room_logic(account: Dict, room_id: str, sid: Optional[str] = None) -> N
         start_game_for_room(room_id)
 
 
+def fill_room_with_ai_bots(room_id: str) -> None:
+    if room_id not in rooms:
+        return
+
+    room = rooms[room_id]
+    if room["state"] != "LOBBY":
+        return
+
+    game: GameEngine = room["game"]
+    bot_themes = ("teahouse", "cyber", "imperial", "classic")
+    bot_names = ("東風AI", "南風AI", "西風AI", "北風AI")
+    while len(room["players"]) < 4:
+        seat_num = len(room["players"]) + 1
+        bot_uid = f"bot_{room_id}_{seat_num}"
+        bot_name = bot_names[(seat_num - 1) % len(bot_names)]
+        if any(p["name"] == bot_name for p in room["players"]):
+            bot_name = f"電腦雀士{seat_num}"
+        if game.add_player(bot_uid, bot_name):
+            room["players"].append(
+                {
+                    "uid": bot_uid,
+                    "name": bot_name,
+                    "connected": True,
+                    "ai_enabled": True,
+                    "auto_play_enabled": False,
+                    "is_bot": True,
+                    "connection_seq": 0,
+                    "offline_deadline": None,
+                    "rank_level": 1,
+                    "rank_name": "AI",
+                    "rank_points": 0,
+                    "theme_id": bot_themes[(seat_num - 1) % len(bot_themes)],
+                    "character_id": "flair" if seat_num % 2 == 0 else "default",
+                }
+            )
+
+    emit_lobby_update(room_id)
+    if room["state"] == "LOBBY" and len(room["players"]) == 4:
+        start_game_for_room(room_id)
+
+
 def emit_lobby_update(room_id: str) -> None:
     if room_id not in rooms:
         return
@@ -1063,6 +1186,7 @@ def emit_lobby_update(room_id: str) -> None:
             "count": len(room["players"]),
             "total": 4,
             "state": room["state"],
+            "server_info": server_info_payload(),
         },
         room=room_id,
     )
@@ -1187,7 +1311,11 @@ def emit_rematch_status(room_id: str) -> None:
         return
 
     room = rooms[room_id]
-    votes = room.get("rematch_votes", set())
+    votes = room.setdefault("rematch_votes", set())
+    if room["state"] == ROOM_MATCH_ENDED and room.get("mode") != "ranked" and not room.get("abandoned"):
+        for player in room["players"]:
+            if player.get("is_bot") or is_bot_uid(player["uid"]):
+                votes.add(player["uid"])
     socketio.emit(
         "rematch_status",
         {
@@ -1270,10 +1398,12 @@ def start_rematch_for_room(room_id: str) -> None:
     room["forfeit_uid"] = None
 
     for player in room["players"]:
-        player["ai_enabled"] = False
+        is_bot = bool(player.get("is_bot") or is_bot_uid(player["uid"]))
+        player["ai_enabled"] = is_bot
         player["auto_play_enabled"] = False
-        account_manager.set_active_room(player["uid"], room_id)
-        socketio.emit("ai_status", {"enabled": False}, room=player["uid"])
+        if not is_bot:
+            account_manager.set_active_room(player["uid"], room_id)
+            socketio.emit("ai_status", {"enabled": False}, room=player["uid"])
 
     game.start_game()
     prepare_match_tracking(room_id)
@@ -1316,7 +1446,8 @@ def start_next_round_for_room(room_id: str) -> None:
     prepare_round_tracking(room_id)
 
     for player in room["players"]:
-        account_manager.set_active_room(player["uid"], room_id)
+        if not (player.get("is_bot") or is_bot_uid(player["uid"])):
+            account_manager.set_active_room(player["uid"], room_id)
 
     socketio.emit("next_round_started", {"room_id": room_id}, room=room_id)
     socketio.emit("game_start", {"room_id": room_id}, room=room_id)
@@ -1385,6 +1516,8 @@ def handle_action_result(room_id: str, result: Dict) -> None:
             finalize_match_result(room_id)
             grant_play_rewards(room_id)
             for player in room["players"]:
+                if is_bot_uid(player["uid"]):
+                    continue
                 profile = account_manager.get_profile(player["uid"])
                 if profile:
                     socketio.emit("profile_update", profile, room=player["uid"])
@@ -1542,7 +1675,9 @@ def finalize_match_result(room_id: str) -> None:
 
     try:
         if room.get("track_stats"):
-            account_manager.record_match_results(records)
+            human_records = [rec for rec in records if not is_bot_uid(rec.get("account_id"))]
+            if human_records:
+                account_manager.record_match_results(human_records)
     except Exception:
         room["match_result_recording"] = False
         raise
@@ -1652,6 +1787,8 @@ def dissolve_room_for_exit(room_id: str, leaver_uid: str, reason: str) -> None:
     }
     player_uids = [player["uid"] for player in room["players"]]
     for uid in player_uids:
+        if is_bot_uid(uid):
+            continue
         account_manager.set_active_room(uid, None)
         if rooms_by_uid.get(uid) == room_id:
             rooms_by_uid.pop(uid, None)
@@ -1674,6 +1811,8 @@ def grant_play_rewards(room_id: str) -> None:
 
     room["play_reward_recorded"] = True
     for player in room["players"]:
+        if is_bot_uid(player["uid"]):
+            continue
         account_manager.add_coins(player["uid"], PLAY_ROUND_REWARD, "play_round")
         socketio.emit("reward_claimed", {"reason": "play_round", "coins": PLAY_ROUND_REWARD}, room=player["uid"])
         emit_reward_state(player["uid"])
@@ -2185,9 +2324,18 @@ def emit_discard_event(
     socketio.emit("game_event", payload, room=room_id)
 
 
+def run_mahjong_server(host: str = "0.0.0.0", port: int = 5001, debug: bool = False) -> None:
+    kwargs = {"debug": debug, "host": host, "port": port}
+    if socketio.async_mode == "threading":
+        kwargs["allow_unsafe_werkzeug"] = True
+    else:
+        kwargs["log_output"] = False
+    socketio.run(app, **kwargs)
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5001"))
     debug = os.environ.get("FLASK_DEBUG", "").strip().lower() in {"1", "true", "yes", "on"}
     if sys.stdout:
         print(f"Server starting on http://127.0.0.1:{port}")
-    socketio.run(app, debug=debug, host="0.0.0.0", port=port)
+    run_mahjong_server(host="0.0.0.0", port=port, debug=debug)

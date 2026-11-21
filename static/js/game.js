@@ -43,6 +43,7 @@ export class GameClient {
         this.didAutojoin = false;
         this.pendingTestRoom = false;
         this.pendingTestWindows = [];
+        this.serverInfo = null;
 
         if (this.params.get("fresh") === "1") {
             window.localStorage.removeItem(this.tokenKey);
@@ -126,6 +127,12 @@ export class GameClient {
         document.getElementById("dissolve-room-button").addEventListener("click", () => this.dissolveRoom());
         document.getElementById("lobby-leave-room-button").addEventListener("click", () => this.leaveRoom());
         document.getElementById("lobby-dissolve-room-button").addEventListener("click", () => this.dissolveRoom());
+        document.getElementById("lobby-fill-ai-button")?.addEventListener("click", () => this.fillAiBots());
+        document.getElementById("btn-copy-home-lan")?.addEventListener("click", () => this.copyLanUrl(false));
+        document.getElementById("btn-copy-lobby-lan")?.addEventListener("click", () => this.copyLanUrl(true));
+        document.getElementById("orientation-dismiss-btn")?.addEventListener("click", () => {
+            document.body.classList.add("orientation-dismissed");
+        });
         document.getElementById("knowledge-toggle").addEventListener("click", () => this.toggleKnowledgePanel());
         document.getElementById("chat-toggle").addEventListener("click", () => this.toggleChatPanel());
         document.getElementById("beginner-toggle").addEventListener("click", () => this.toggleBeginnerMode());
@@ -153,6 +160,9 @@ export class GameClient {
             this.profile = data.profile;
             this.rewardState = data.rewards || null;
             this.socialState = data.social || null;
+            if (data.server_info) {
+                this.serverInfo = data.server_info;
+            }
             this.loadTrackerMarks();
             window.localStorage.setItem(this.tokenKey, data.token);
             this.renderer.setIdentity(this.account.id);
@@ -160,6 +170,7 @@ export class GameClient {
             this.renderHomeProfile();
             this.renderRewardState();
             this.renderSocialState();
+            this.renderServerLanInfo();
             this.startOnlineRewardHeartbeat();
             this.showView("home");
             this.requestHistory(true);
@@ -191,7 +202,11 @@ export class GameClient {
 
         this.socket.on("update_lobby", (data) => {
             this.roomId = data.room_id;
+            if (data.server_info) {
+                this.serverInfo = data.server_info;
+            }
             this.updateRoomControls({ room_mode: data.mode, host_uid: data.host_uid });
+            this.renderServerLanInfo();
             if (data.state === "LOBBY") {
                 this.showView("lobby");
             } else {
@@ -423,6 +438,21 @@ export class GameClient {
             return;
         }
 
+        const preferAiFill =
+            Boolean(window.MahjongAndroid) ||
+            window.matchMedia?.("(pointer: coarse)")?.matches ||
+            window.innerWidth <= 960;
+
+        if (preferAiFill) {
+            if (this.roomId) {
+                this.fillAiBots();
+            } else {
+                this.socket.emit("create_room", { track_stats: false, base_stake: 10, fill_ai: true });
+            }
+            this.renderer.showToast("已自動補滿 AI 電腦開局");
+            return;
+        }
+
         this.pendingTestWindows = [2, 3, 4].map((clientId) => {
             const win = window.open("about:blank", `tw-mahjong-test-${clientId}`);
             if (win) {
@@ -439,6 +469,52 @@ export class GameClient {
 
         this.pendingTestRoom = true;
         this.socket.emit("create_room", { track_stats: false, base_stake: 10 });
+    }
+
+    fillAiBots() {
+        if (!this.roomId) {
+            this.socket.emit("create_room", { track_stats: false, base_stake: 10, fill_ai: true });
+            return;
+        }
+        this.socket.emit("fill_ai_bots", {});
+    }
+
+    preferredLanBaseUrl() {
+        const urls = this.serverInfo?.lan_urls || [];
+        if (urls.length > 0) {
+            return urls[0];
+        }
+        return `${window.location.origin}/`;
+    }
+
+    renderServerLanInfo() {
+        const baseUrl = this.preferredLanBaseUrl();
+        const homeBox = document.getElementById("home-lan-share");
+        const homeText = document.getElementById("home-lan-url");
+        if (homeBox && homeText) {
+            homeText.textContent = `區網連線：${baseUrl}`;
+            homeBox.classList.remove("hidden");
+        }
+
+        const lobbyBox = document.getElementById("lobby-lan-share");
+        const lobbyText = document.getElementById("lobby-lan-url");
+        if (lobbyBox && lobbyText) {
+            const inviteUrl = this.roomId ? `${baseUrl}?autojoin=${this.roomId}` : baseUrl;
+            lobbyText.textContent = `邀請網址：${inviteUrl}`;
+            lobbyBox.classList.remove("hidden");
+        }
+    }
+
+    copyLanUrl(includeRoom = false) {
+        const baseUrl = this.preferredLanBaseUrl();
+        const targetUrl = includeRoom && this.roomId ? `${baseUrl}?autojoin=${this.roomId}` : baseUrl;
+        if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(targetUrl)
+                .then(() => this.renderer.showToast(`已複製：${targetUrl}`))
+                .catch(() => this.renderer.showToast(targetUrl));
+        } else {
+            this.renderer.showToast(targetUrl);
+        }
     }
 
     openTestClientWindows(roomId) {
@@ -1145,6 +1221,7 @@ export class GameClient {
         const canDissolve = state?.room_mode === "custom" && state?.host_uid === this.account?.id;
         document.getElementById("dissolve-room-button").classList.toggle("hidden", !canDissolve);
         document.getElementById("lobby-dissolve-room-button").classList.toggle("hidden", !canDissolve);
+        document.getElementById("lobby-fill-ai-button")?.classList.toggle("hidden", !canDissolve);
     }
 
     renderBeginnerToggle() {
@@ -1172,6 +1249,10 @@ export class GameClient {
     selectTile(index) {
         if (!this.myTurn) {
             this.renderer.showToast("還沒輪到你");
+            return;
+        }
+        if (this.selectedTileIndex === index) {
+            this.discardTile(index);
             return;
         }
         this.selectedTileIndex = index;
@@ -1349,12 +1430,22 @@ export class GameClient {
 
     toggleKnowledgePanel() {
         this.infoPanelOpen = !this.infoPanelOpen;
+        if (this.infoPanelOpen && window.innerWidth <= 1024 && this.chatPanelOpen) {
+            this.chatPanelOpen = false;
+            window.localStorage.setItem("tw_mahjong_chat_open", "0");
+            this.renderChatToggle();
+        }
         window.localStorage.setItem("tw_mahjong_info_open", this.infoPanelOpen ? "1" : "0");
         this.renderPanelToggle();
     }
 
     toggleChatPanel() {
         this.chatPanelOpen = !this.chatPanelOpen;
+        if (this.chatPanelOpen && window.innerWidth <= 1024 && this.infoPanelOpen) {
+            this.infoPanelOpen = false;
+            window.localStorage.setItem("tw_mahjong_info_open", "0");
+            this.renderPanelToggle();
+        }
         window.localStorage.setItem("tw_mahjong_chat_open", this.chatPanelOpen ? "1" : "0");
         this.renderChatToggle();
     }

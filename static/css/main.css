@@ -908,12 +908,41 @@ input {
 }
 
 .lobby-room-settings {
-    margin-bottom: 14px;
+    margin-bottom: 10px;
     border-radius: 8px;
     padding: 8px 10px;
     color: rgba(248, 244, 232, 0.78);
     background: rgba(248, 244, 232, 0.08);
     font-size: 13px;
+    font-weight: 800;
+}
+
+.lan-share-box {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    border: 1px solid rgba(212, 154, 42, 0.36);
+    border-radius: 8px;
+    padding: 8px 10px;
+    background: rgba(212, 154, 42, 0.1);
+}
+
+.lan-share-box span {
+    overflow: hidden;
+    color: var(--gold);
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    font-weight: 800;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.lan-share-box button {
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
     font-weight: 800;
 }
 
@@ -1108,14 +1137,15 @@ input {
     display: none;
 }
 
-@media (orientation: portrait) and (max-width: 820px) {
-    body.in-game-view #orientation-warning {
+@media (orientation: portrait) and (max-width: 600px) {
+    body.in-game-view:not(.orientation-dismissed) #orientation-warning {
         position: fixed;
         inset: 0;
         z-index: 100;
         display: grid;
         place-content: center;
-        gap: 10px;
+        justify-items: center;
+        gap: 12px;
         min-height: 100dvh;
         padding:
             calc(28px + env(safe-area-inset-top))
@@ -1129,12 +1159,12 @@ input {
         text-align: center;
     }
 
-    body.in-game-view #orientation-warning strong {
+    body.in-game-view:not(.orientation-dismissed) #orientation-warning strong {
         font-size: 28px;
         font-weight: 900;
     }
 
-    body.in-game-view #orientation-warning span {
+    body.in-game-view:not(.orientation-dismissed) #orientation-warning span {
         color: rgba(248, 244, 232, 0.76);
         font-weight: 700;
     }

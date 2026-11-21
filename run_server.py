@@ -1,27 +1,6 @@
 import os
-import socket
 
-from app import app, socketio
-
-
-def get_lan_ips():
-    ips = set()
-    try:
-        for item in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ips.add(item[4][0])
-    except OSError:
-        pass
-
-    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        probe.connect(("8.8.8.8", 80))
-        ips.add(probe.getsockname()[0])
-    except OSError:
-        pass
-    finally:
-        probe.close()
-
-    return sorted(ip for ip in ips if ip and not ip.startswith("127."))
+from app import app, get_lan_ips, run_mahjong_server, socketio
 
 
 def print_urls(host, port):
@@ -37,4 +16,4 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5001"))
     host = os.environ.get("HOST", "0.0.0.0")
     print_urls(host, port)
-    socketio.run(app, debug=False, host=host, port=port, log_output=False)
+    run_mahjong_server(host=host, port=port, debug=False)

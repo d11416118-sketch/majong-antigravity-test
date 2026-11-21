@@ -70,6 +70,48 @@ class TestPwaPackaging(unittest.TestCase):
 
         self.assertIn("model.position.copy(center).multiplyScalar(-scale);", viewer)
 
+    def test_android_server_packaging_files_exist(self):
+        expected_files = (
+            "android/settings.gradle",
+            "android/build.gradle",
+            "android/app/build.gradle",
+            "android/app/src/main/AndroidManifest.xml",
+            "android/app/src/main/python/android_server.py",
+            "android/app/src/main/java/com/twmahjong/server/MainActivity.java",
+            "scripts/start_termux.sh",
+            "build_android_apk.bat",
+        )
+        for relative_path in expected_files:
+            self.assertTrue((ROOT / relative_path).is_file(), relative_path)
+
+    def test_server_info_endpoint_and_ai_bot_fill(self):
+        import app as app_module
+
+        with app_module.app.test_client() as http_client:
+            resp = http_client.get("/api/server-info")
+            self.assertEqual(resp.status_code, 200)
+            payload = resp.get_json()
+            self.assertIn("port", payload)
+            self.assertIn("lan_urls", payload)
+            self.assertIn("local_url", payload)
+
+        client = app_module.socketio.test_client(app_module.app)
+        username = f"mobhost_{id(self) % 100000:05d}"
+        client.emit("register_account", {"username": username, "password": "password123"})
+        received = client.get_received()
+        auth_events = [item for item in received if item["name"] == "auth_success"]
+        self.assertTrue(auth_events)
+        self.assertIn("server_info", auth_events[-1]["args"][0])
+
+        client.emit("create_room", {"track_stats": False, "base_stake": 10, "fill_ai": True})
+        room_events = client.get_received()
+        event_names = [item["name"] for item in room_events]
+        self.assertIn("room_created", event_names)
+        self.assertIn("game_start", event_names)
+        self.assertIn("game_update", event_names)
+
+        client.disconnect()
+
 
 if __name__ == "__main__":
     unittest.main()
