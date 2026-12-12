@@ -66,6 +66,7 @@
                         class="character-frame"
                         data-model-url="{{ url_for('static', filename='models/lobby-character.glb') }}"
                         data-model-default="{{ url_for('static', filename='models/lobby-character.glb') }}"
+                        data-model-lite="{{ url_for('static', filename='models/lobby-character-lite.glb') }}"
                         data-model-flair="{{ url_for('static', filename='models/flair.fbx') }}"
                     >
                         <canvas id="lobby-character-canvas" aria-label="大廳角色模型"></canvas>
@@ -95,7 +96,7 @@
                         <p class="theme-note">完整介面只影響自己；房內玩家會看到你的主題名牌。</p>
                     </article>
 
-                    <article class="home-card">
+                    <article class="home-card matchmaking-card">
                         <header>
                             <h2>匹配模式</h2>
                             <span id="matchmaking-status">等待加入</span>
@@ -132,7 +133,7 @@
                         <div id="task-list" class="task-list"></div>
                     </article>
 
-                    <article class="home-card">
+                    <article class="home-card custom-card">
                         <header>
                             <h2>自訂模式</h2>
                             <span>房主設定</span>
@@ -211,29 +212,34 @@
 
         <section id="view-game" class="game-view hidden">
             <header class="game-topbar">
-                <div>
+                <div class="topbar-stat topbar-stat-room">
                     <span>房號</span>
                     <strong id="game-room-id">------</strong>
                 </div>
-                <div>
+                <div class="topbar-stat topbar-stat-wall">
                     <span>牌牆</span>
                     <strong id="wall-count">0</strong>
                 </div>
-                <div>
+                <div class="topbar-stat topbar-stat-progress">
                     <span>局況</span>
                     <strong id="match-progress">東一局</strong>
                 </div>
-                <div>
+                <div class="topbar-stat topbar-stat-countdown">
                     <span>倒數</span>
                     <strong id="decision-countdown">--</strong>
                 </div>
-                <button id="beginner-toggle" type="button">新手 OFF</button>
-                <button id="knowledge-toggle" type="button">資訊</button>
-                <button id="chat-toggle" type="button">聊天</button>
-                <button id="ai-toggle" type="button">AI OFF</button>
-                <button id="view-mode-toggle" type="button">3D</button>
-                <button id="dissolve-room-button" class="danger-room-button hidden" type="button">解散房間</button>
-                <button id="leave-room-button" class="danger-room-button" type="button">退出牌桌</button>
+                <button id="topbar-menu-toggle" class="topbar-menu-toggle" type="button" aria-expanded="false" aria-controls="topbar-actions">選單</button>
+                <div id="topbar-actions" class="topbar-actions">
+                    <button id="beginner-toggle" type="button">新手 OFF</button>
+                    <button id="knowledge-toggle" type="button">資訊</button>
+                    <button id="chat-toggle" type="button">聊天</button>
+                    <button id="ai-toggle" type="button">AI OFF</button>
+                    <button id="view-mode-toggle" type="button">3D</button>
+                    <button id="scoreboard-toggle" class="mobile-only" type="button">排名</button>
+                    <button id="fullscreen-toggle" class="mobile-only hidden" type="button">全螢幕</button>
+                    <button id="dissolve-room-button" class="danger-room-button hidden" type="button">解散房間</button>
+                    <button id="leave-room-button" class="danger-room-button" type="button">退出牌桌</button>
+                </div>
             </header>
 
             <div id="turn-status-banner" class="turn-status-banner" data-phase="idle" role="status" aria-live="polite">
@@ -247,6 +253,7 @@
                         id="game-characters-canvas"
                         aria-hidden="true"
                         data-model-url="{{ url_for('static', filename='models/lobby-character.glb') }}"
+                        data-model-lite="{{ url_for('static', filename='models/lobby-character-lite.glb') }}"
                     ></canvas>
                     <div id="game-table">
                         <div class="seat seat-bottom" data-seat="bottom"></div>
@@ -262,6 +269,7 @@
                 </div>
 
                 <aside id="knowledge-panel" class="knowledge-panel hidden">
+                    <button class="panel-close-button mobile-only" type="button" data-close-panel="knowledge" aria-label="關閉資訊">×</button>
                     <section>
                         <header>歷史</header>
                         <div id="history-list" class="history-list"></div>
@@ -273,6 +281,7 @@
                 </aside>
 
                 <aside id="chat-panel" class="chat-panel hidden">
+                    <button class="panel-close-button mobile-only" type="button" data-close-panel="chat" aria-label="關閉聊天">×</button>
                     <header>聊天</header>
                     <div id="chat-list" class="chat-list"></div>
                     <div id="sticker-row" class="sticker-row">
@@ -363,6 +372,7 @@
     <div id="orientation-warning" aria-hidden="true">
         <strong>請旋轉手機</strong>
         <span>橫向畫面比較適合牌桌操作</span>
+        <button id="orientation-fullscreen-btn" class="hidden" type="button">全螢幕橫向遊玩</button>
         <button id="orientation-dismiss-btn" class="secondary-button" type="button">繼續直向遊玩</button>
     </div>
 

@@ -60,9 +60,20 @@
     gap: 10px;
 }
 
-.game-topbar > div {
+.game-topbar > .topbar-stat {
     display: grid;
     gap: 2px;
+}
+
+/* Desktop: the action group is transparent to the topbar flex layout. */
+.topbar-actions {
+    display: contents;
+}
+
+.topbar-menu-toggle,
+.mobile-only,
+.panel-close-button {
+    display: none;
 }
 
 .game-topbar strong {
@@ -79,7 +90,9 @@
 #ai-toggle,
 #beginner-toggle,
 #knowledge-toggle,
-#chat-toggle {
+#chat-toggle,
+#scoreboard-toggle,
+#fullscreen-toggle {
     min-width: 86px;
     background: rgba(248, 244, 232, 0.14);
     border-color: rgba(248, 244, 232, 0.22);
@@ -89,7 +102,9 @@
 #ai-toggle.active,
 #beginner-toggle.active,
 #knowledge-toggle.active,
-#chat-toggle.active {
+#chat-toggle.active,
+#scoreboard-toggle.active,
+#fullscreen-toggle.active {
     color: var(--ink);
     background: var(--gold);
 }
@@ -1018,5 +1033,649 @@ body.info-open.chat-open #game-table {
     #action-bar {
         min-width: 0;
         gap: 6px;
+    }
+}
+
+/* ==========================================================================
+   Phone layout
+   Landscape phones (short screens) and portrait phones get a dedicated
+   table: one slim status row, a collapsible menu, a full-width hand sized
+   to the screen, and floating action buttons. Tablets keep the rules above.
+   ========================================================================== */
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse), (orientation: portrait) and (max-width: 600px) and (pointer: coarse) {
+    .game-view {
+        --side-w: 74px;
+        --tile-w: clamp(
+            24px,
+            min(
+                calc((100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 64px) / 17.3),
+                calc((100dvh - 40px) * 0.15)
+            ),
+            50px
+        );
+        --tile-h: calc(var(--tile-w) * 1.4);
+        --tile-sm-w: clamp(16px, calc(var(--tile-w) * 0.52), 22px);
+        --tile-sm-h: calc(var(--tile-sm-w) * 1.38);
+        --hand-h: calc(var(--tile-h) + 12px);
+        position: relative;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: auto minmax(0, 1fr);
+        -webkit-tap-highlight-color: transparent;
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
+        touch-action: manipulation;
+    }
+
+    .game-view input {
+        -webkit-user-select: text;
+        user-select: text;
+    }
+
+    /* --- Row 1: turn status (left) + stats and menu (right) --- */
+    .turn-status-banner {
+        grid-column: 1;
+        grid-row: 1;
+        justify-content: flex-start;
+        gap: 8px;
+        min-width: 0;
+        min-height: 36px;
+        padding: env(safe-area-inset-top) 8px 0 max(10px, env(safe-area-inset-left));
+        overflow: hidden;
+        border-bottom: 1px solid rgba(248, 244, 232, 0.12);
+        white-space: nowrap;
+        text-align: left;
+    }
+
+    .turn-status-banner strong {
+        flex: 0 0 auto;
+        font-size: 14px;
+    }
+
+    .turn-status-banner span {
+        min-width: 0;
+        overflow: hidden;
+        font-size: 12px;
+        text-overflow: ellipsis;
+    }
+
+    .game-topbar {
+        position: relative;
+        grid-column: 2;
+        grid-row: 1;
+        flex-wrap: nowrap;
+        justify-content: flex-end;
+        gap: 12px;
+        min-height: 36px;
+        padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 10px;
+    }
+
+    .game-topbar > .topbar-stat {
+        display: flex;
+        align-items: baseline;
+        gap: 4px;
+        white-space: nowrap;
+    }
+
+    .game-topbar > .topbar-stat-room {
+        display: none;
+    }
+
+    .game-topbar span {
+        font-size: 11px;
+    }
+
+    .game-topbar strong {
+        font-size: 15px;
+    }
+
+    .topbar-stat-countdown strong {
+        min-width: 2.4em;
+        text-align: right;
+    }
+
+    .game-topbar .topbar-menu-toggle {
+        display: block;
+        min-height: 30px;
+        padding: 0 12px;
+        color: var(--ink);
+        background: var(--gold);
+        font-size: 13px;
+        font-weight: 900;
+    }
+
+    .topbar-menu-toggle[aria-expanded="true"] {
+        background: var(--paper);
+    }
+
+    .topbar-actions {
+        position: absolute;
+        top: calc(100% + 6px);
+        right: max(8px, env(safe-area-inset-right));
+        z-index: 70;
+        display: none;
+        grid-template-columns: repeat(2, minmax(118px, 1fr));
+        gap: 8px;
+        width: max-content;
+        max-width: calc(100vw - 16px);
+        max-height: calc(100dvh - 56px);
+        overflow-y: auto;
+        border: 1px solid rgba(248, 244, 232, 0.2);
+        border-radius: 10px;
+        padding: 10px;
+        background: rgba(12, 15, 15, 0.97);
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+    }
+
+    .topbar-actions.open {
+        display: grid;
+    }
+
+    .game-topbar .topbar-actions button {
+        min-width: 0 !important;
+        min-height: 42px;
+        padding: 0 10px;
+        font-size: 14px;
+    }
+
+    .topbar-actions .mobile-only {
+        display: block;
+    }
+
+    #view-mode-toggle {
+        width: auto;
+    }
+
+    #leave-room-button {
+        grid-column: 1 / -1;
+    }
+
+    /* --- Row 2: the table --- */
+    .game-main {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+
+    #table-stage {
+        padding:
+            4px
+            max(6px, env(safe-area-inset-right))
+            max(4px, env(safe-area-inset-bottom))
+            max(6px, env(safe-area-inset-left));
+        perspective: 900px;
+    }
+
+    #game-table {
+        grid-template-columns: var(--side-w) minmax(0, 1fr) var(--side-w);
+        grid-template-rows: auto minmax(0, 1fr) auto;
+        gap: 2px;
+        width: 100%;
+        min-width: 0;
+        height: 100%;
+        min-height: 0;
+        border-width: 4px;
+        border-radius: 10px;
+        padding: 3px;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+    }
+
+    .mode-3d #game-table {
+        transform: rotateX(10deg);
+    }
+
+    .seat {
+        gap: 2px;
+        padding: 1px;
+    }
+
+    .player-info {
+        gap: 4px;
+        padding: 2px 6px;
+        font-size: 11px;
+    }
+
+    .player-info strong {
+        max-width: 84px;
+    }
+
+    .player-theme-chip {
+        display: none;
+    }
+
+    .status-badge,
+    .operation-badge {
+        padding: 1px 5px;
+        font-size: 10px;
+    }
+
+    .hand-count {
+        min-width: 24px;
+        height: 24px;
+        font-size: 12px;
+    }
+
+    .game-view .tile-small {
+        width: var(--tile-sm-w);
+        height: var(--tile-sm-h);
+        border-radius: 4px;
+        font-size: calc(var(--tile-sm-w) * 0.48);
+    }
+
+    .meld-group {
+        gap: 1px;
+        border-radius: 6px;
+        padding: 2px;
+    }
+
+    /* Opponents: show name, tile count, melds and flowers; hide the face-down previews. */
+    .seat-top .hand-row .tile,
+    .seat-left .hand-row .tile,
+    .seat-right .hand-row .tile {
+        display: none;
+    }
+
+    .seat-top {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 28px;
+    }
+
+    .seat-left,
+    .seat-right {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+    }
+
+    .seat-left > *,
+    .seat-right > * {
+        flex-shrink: 0;
+    }
+
+    /* Name on its own line, score and badges wrap underneath. */
+    .seat-left .player-info,
+    .seat-right .player-info {
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 2px 3px;
+        width: 100%;
+        padding: 3px 2px;
+        white-space: normal;
+        text-align: center;
+    }
+
+    .seat-left .player-info strong,
+    .seat-right .player-info strong {
+        flex-basis: 100%;
+        max-width: 100%;
+    }
+
+    .seat-left .meld-row,
+    .seat-right .meld-row {
+        overflow: visible;
+    }
+
+    .seat-left .meld-row,
+    .seat-right .meld-row,
+    .seat-left .flower-row,
+    .seat-right .flower-row,
+    .seat-left .meld-group,
+    .seat-right .meld-group {
+        flex-wrap: wrap;
+        justify-content: center;
+        max-width: 100%;
+    }
+
+    /* Me: melds inline next to a full-width hand; name chip and flowers float above. */
+    .seat-bottom {
+        grid-template-columns: auto minmax(0, 1fr);
+        grid-template-rows: auto;
+        grid-template-areas: "meld hand";
+        align-items: end;
+    }
+
+    .seat-bottom .player-info {
+        position: absolute;
+        left: calc(var(--side-w) + 4px);
+        bottom: calc(100% + 3px);
+        z-index: 4;
+    }
+
+    .seat-bottom .player-info strong {
+        display: none;
+    }
+
+    .seat-bottom .flower-row {
+        position: absolute;
+        right: calc(var(--side-w) + 4px);
+        bottom: calc(100% + 4px);
+        z-index: 4;
+        gap: 2px;
+    }
+
+    .seat-bottom .meld-row {
+        gap: 3px;
+        padding-bottom: 2px;
+    }
+
+    .seat-bottom .meld-row:empty {
+        display: none;
+    }
+
+    .seat-bottom .hand-row {
+        justify-content: safe center;
+        gap: 2px;
+        padding-top: 10px;
+    }
+
+    .seat-bottom .hand-row .tile {
+        width: var(--tile-w);
+        height: var(--tile-h);
+        border-radius: calc(var(--tile-w) * 0.14);
+        font-size: calc(var(--tile-w) * 0.4);
+    }
+
+    .seat-bottom .hand-row .tile.selected {
+        transform: translateY(-9px);
+    }
+
+    /* Discard piles sit in the centre, next to their owner. */
+    .discard-row {
+        gap: 2px;
+        min-height: 0;
+        padding: 2px;
+        border-radius: 6px;
+    }
+
+    .seat-top .discard-row,
+    .seat-bottom .discard-row {
+        width: min(calc(100% - 2 * var(--side-w) - 12px), calc(var(--tile-sm-w) * 11 + 24px));
+    }
+
+    .seat-top .discard-row {
+        top: calc(100% + 4px);
+    }
+
+    .seat-bottom .discard-row {
+        bottom: calc(100% + 4px);
+    }
+
+    .seat-left .discard-row,
+    .seat-right .discard-row {
+        width: calc(var(--tile-sm-w) * 4 + 12px);
+        min-height: 0;
+    }
+
+    .seat-left .discard-row {
+        left: calc(100% + 4px);
+    }
+
+    .seat-right .discard-row {
+        right: calc(100% + 4px);
+    }
+
+    #table-center {
+        gap: 4px;
+    }
+
+    #turn-indicator,
+    #match-scoreboard {
+        display: none;
+    }
+
+    #last-discard {
+        width: calc(var(--tile-sm-w) * 1.7);
+        height: calc(var(--tile-sm-h) * 1.7);
+        border-radius: 6px;
+        font-size: 13px;
+    }
+
+    /* Ranking opens on demand from the menu ("排名"). */
+    body.scoreboard-open #match-scoreboard {
+        position: fixed;
+        top: 8px;
+        left: 50%;
+        z-index: 46;
+        display: grid;
+        width: min(320px, calc(100vw - 24px));
+        transform: translateX(-50%);
+        background: rgba(8, 27, 23, 0.96);
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+        pointer-events: auto;
+        cursor: pointer;
+    }
+
+    /* --- Floating controls above the hand --- */
+    .game-controls {
+        position: absolute;
+        right: calc(var(--side-w) + 16px + env(safe-area-inset-right));
+        bottom: calc(var(--hand-h) + 22px + env(safe-area-inset-bottom));
+        z-index: 30;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 8px;
+        max-width: min(72vw, 540px);
+        border: 0;
+        padding: 0;
+        background: none;
+        pointer-events: none;
+    }
+
+    .game-controls > * {
+        pointer-events: auto;
+    }
+
+    #action-bar {
+        justify-content: flex-end;
+        gap: 8px;
+        min-width: 0;
+    }
+
+    #action-bar:empty {
+        display: none;
+    }
+
+    .game-controls .action-button {
+        min-width: 58px;
+        min-height: 46px;
+        border: 2px solid rgba(255, 255, 255, 0.4);
+        padding: 0 14px;
+        font-size: 17px;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+    }
+
+    .game-controls .action-button.secondary {
+        background: rgba(20, 24, 23, 0.92);
+    }
+
+    #discard-button {
+        min-width: 78px;
+        min-height: 46px;
+        border: 2px solid rgba(255, 255, 255, 0.4);
+        font-size: 16px;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+    }
+
+    #discard-button:disabled {
+        display: none;
+    }
+
+    /* --- Side panels become sheets with a close button --- */
+    .knowledge-panel,
+    .chat-panel {
+        top: calc(42px + env(safe-area-inset-top));
+        right: max(8px, env(safe-area-inset-right));
+        bottom: max(8px, env(safe-area-inset-bottom));
+        z-index: 65;
+        width: min(340px, calc(100vw - 16px));
+    }
+
+    .knowledge-panel section:first-of-type > header,
+    .chat-panel > header {
+        display: flex;
+        align-items: center;
+        min-height: 30px;
+        padding-right: 40px;
+    }
+
+    .panel-close-button {
+        position: absolute;
+        top: 10px;
+        right: 10px;
+        z-index: 2;
+        display: grid;
+        place-items: center;
+        width: 30px;
+        min-height: 30px;
+        border-color: rgba(248, 244, 232, 0.2);
+        padding: 0;
+        color: var(--paper);
+        background: rgba(248, 244, 232, 0.12);
+        font-size: 20px;
+        line-height: 1;
+    }
+
+    .sticker-row button,
+    .chat-compose button,
+    .chat-compose input {
+        min-height: 40px;
+    }
+}
+
+/* Portrait phones: hand wraps into two rows of large tiles. */
+@media (orientation: portrait) and (max-width: 600px) and (pointer: coarse) {
+    .game-view {
+        --side-w: 72px;
+        --tile-w: clamp(26px, calc((100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 48px) / 9.2), 42px);
+        --tile-sm-w: 21px;
+        --hand-h: calc(var(--tile-h) * 2 + 18px);
+    }
+
+    /* Leave a lane above the hand for my score chip and flowers. */
+    .seat-bottom .discard-row {
+        bottom: calc(100% + 30px);
+    }
+
+    .seat-left .discard-row,
+    .seat-right .discard-row {
+        width: calc(var(--tile-sm-w) * 3 + 10px);
+    }
+
+    .turn-status-banner span,
+    .game-topbar > .topbar-stat-progress {
+        display: none;
+    }
+
+    .seat-bottom {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas:
+            "meld"
+            "hand";
+    }
+
+    .seat-bottom .meld-row {
+        justify-content: center;
+    }
+
+    .seat-bottom .hand-row {
+        flex-wrap: wrap;
+        row-gap: 4px;
+    }
+
+    .knowledge-panel,
+    .chat-panel {
+        bottom: auto;
+        height: min(70dvh, 560px);
+    }
+}
+
+/* Phone tile look: a solid "tile body" edge instead of blurred shadows
+   (crisper, and much cheaper to repaint), big rank with a small suit. */
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse), (orientation: portrait) and (max-width: 600px) and (pointer: coarse) {
+    .game-view {
+        --tile-edge: #2c6e56;
+        --tile-edge-back: #10324f;
+    }
+
+    .game-view .tile {
+        border: 1px solid #d9ccad;
+        border-bottom: 3px solid var(--tile-edge);
+        background: linear-gradient(180deg, #fffefa 0%, #f6ecd5 100%);
+        box-shadow: none;
+    }
+
+    .game-view .tile-small {
+        border-bottom-width: 2px;
+    }
+
+    .seat-bottom .hand-row .tile {
+        border-bottom-width: max(3px, calc(var(--tile-w) * 0.11));
+        border-radius: calc(var(--tile-w) * 0.16) calc(var(--tile-w) * 0.16) calc(var(--tile-w) * 0.12) calc(var(--tile-w) * 0.12);
+    }
+
+    .game-view .tile-back {
+        border-color: #3b6f9d;
+        border-bottom-color: var(--tile-edge-back);
+        background: linear-gradient(180deg, #2b679c 0%, #1a4a74 100%);
+        box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.12);
+    }
+
+    .tile-face {
+        display: block;
+        line-height: 1;
+    }
+
+    .seat-bottom .hand-row .tile .tile-rank {
+        font-size: calc(var(--tile-w) * 0.52);
+        font-weight: 900;
+    }
+
+    .seat-bottom .hand-row .tile .tile-suit {
+        font-size: calc(var(--tile-w) * 0.36);
+        font-weight: 800;
+    }
+
+    .seat-bottom .hand-row .tile-z,
+    .seat-bottom .hand-row .tile-f {
+        font-size: calc(var(--tile-w) * 0.56);
+    }
+
+    .game-view .tile-small .tile-rank {
+        font-size: calc(var(--tile-sm-w) * 0.58);
+        font-weight: 900;
+    }
+
+    .game-view .tile-small .tile-suit {
+        font-size: calc(var(--tile-sm-w) * 0.4);
+    }
+
+    .game-view .tile-small.tile-z,
+    .game-view .tile-small.tile-f {
+        font-size: calc(var(--tile-sm-w) * 0.62);
+    }
+
+    /* Selected / hinted tiles: keep the lift, use a cheap solid ring. */
+    .game-view .tile.selected {
+        border-color: var(--gold);
+        box-shadow: 0 0 0 2px var(--gold);
+    }
+
+    .game-view .tile.recommended {
+        border-color: #30c8a0;
+        box-shadow: 0 0 0 2px #30c8a0;
+    }
+
+    /* One calm background across the status row; turn colours still show. */
+    .turn-status-banner:not(.mine):not([data-phase="response"]) {
+        background: var(--topbar-bg);
+    }
+
+    .turn-status-banner.mine strong::before {
+        content: "● ";
+        color: var(--gold);
     }
 }

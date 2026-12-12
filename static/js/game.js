@@ -44,6 +44,8 @@ export class GameClient {
         this.pendingTestRoom = false;
         this.pendingTestWindows = [];
         this.serverInfo = null;
+        this.wakeLock = null;
+        this.wakeLockPending = false;
 
         if (this.params.get("fresh") === "1") {
             window.localStorage.removeItem(this.tokenKey);
@@ -133,6 +135,7 @@ export class GameClient {
         document.getElementById("orientation-dismiss-btn")?.addEventListener("click", () => {
             document.body.classList.add("orientation-dismissed");
         });
+        this.bindMobileControls();
         document.getElementById("knowledge-toggle").addEventListener("click", () => this.toggleKnowledgePanel());
         document.getElementById("chat-toggle").addEventListener("click", () => this.toggleChatPanel());
         document.getElementById("beginner-toggle").addEventListener("click", () => this.toggleBeginnerMode());
@@ -239,6 +242,9 @@ export class GameClient {
 
         this.socket.on("request_action", (data) => {
             this.renderer.showActionButtons(data.actions || []);
+            if ((data.actions || []).length) {
+                this.buzz([20, 40, 20]);
+            }
         });
 
         this.socket.on("clear_actions", () => {
@@ -639,7 +645,11 @@ export class GameClient {
                 return;
             }
             this.rewardState.online_next_seconds = Math.max(0, Number(this.rewardState.online_next_seconds) - 1);
-            this.renderRewardState();
+            // Only the clock text changes each second; the task list is rebuilt when the server sends new state.
+            if (!document.hidden && !document.getElementById("view-home")?.classList.contains("hidden")) {
+                const countdown = document.getElementById("online-reward-countdown");
+                if (countdown) countdown.textContent = formatDuration(this.rewardState.online_next_seconds);
+            }
         }, 1000);
     }
 
@@ -1040,6 +1050,159 @@ export class GameClient {
         document.querySelectorAll(".view, .game-view").forEach((view) => view.classList.add("hidden"));
         document.getElementById(`view-${name}`).classList.remove("hidden");
         document.body.classList.toggle("in-game-view", name === "game");
+        if (name !== "game") {
+            this.setTopbarMenuOpen(false);
+            this.toggleScoreboard(false);
+        }
+        // Android app only: its floating host button would cover the player's melds.
+        window.MahjongAndroid?.setHostButtonVisible?.(name !== "game");
+        this.syncWakeLock();
+    }
+
+    bindMobileControls() {
+        const menuToggle = document.getElementById("topbar-menu-toggle");
+        const menu = document.getElementById("topbar-actions");
+        menuToggle?.addEventListener("click", (event) => {
+            event.stopPropagation();
+            this.setTopbarMenuOpen(!menu?.classList.contains("open"));
+        });
+        // Any choice in the phone menu closes it, like a native action sheet.
+        menu?.addEventListener("click", (event) => {
+            if (event.target.closest("button")) {
+                this.setTopbarMenuOpen(false);
+            }
+        });
+        document.addEventListener("click", (event) => {
+            if (menu?.classList.contains("open") && !event.target.closest(".game-topbar")) {
+                this.setTopbarMenuOpen(false);
+            }
+        });
+
+        document.getElementById("scoreboard-toggle")?.addEventListener("click", () => this.toggleScoreboard());
+        document.getElementById("match-scoreboard")?.addEventListener("click", () => this.toggleScoreboard(false));
+        document.querySelectorAll("[data-close-panel]").forEach((button) => {
+            button.addEventListener("click", () => {
+                if (button.dataset.closePanel === "chat") {
+                    if (this.chatPanelOpen) this.toggleChatPanel();
+                } else if (this.infoPanelOpen) {
+                    this.toggleKnowledgePanel();
+                }
+            });
+        });
+
+        // iPhone Safari has no element fullscreen, so the buttons stay hidden there.
+        const fullscreenSupported = Boolean(
+            isTouchDevice() && document.fullscreenEnabled && document.documentElement.requestFullscreen
+        );
+        ["fullscreen-toggle", "orientation-fullscreen-btn"].forEach((id) => {
+            const button = document.getElementById(id);
+            if (!button) return;
+            button.classList.toggle("hidden", !fullscreenSupported);
+            button.addEventListener("click", () => this.toggleFullscreen(id === "orientation-fullscreen-btn"));
+        });
+        document.addEventListener("fullscreenchange", () => this.renderFullscreenToggle());
+        document.addEventListener("visibilitychange", () => this.syncWakeLock());
+    }
+
+    setTopbarMenuOpen(open) {
+        const menu = document.getElementById("topbar-actions");
+        const toggle = document.getElementById("topbar-menu-toggle");
+        if (!menu || !toggle) return;
+        menu.classList.toggle("open", open);
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        toggle.textContent = open ? "關閉" : "選單";
+    }
+
+    toggleScoreboard(force) {
+        const open = typeof force === "boolean" ? force : !document.body.classList.contains("scoreboard-open");
+        document.body.classList.toggle("scoreboard-open", open);
+        document.getElementById("scoreboard-toggle")?.classList.toggle("active", open);
+    }
+
+    async toggleFullscreen(enterOnly = false) {
+        if (document.fullscreenElement) {
+            if (!enterOnly) {
+                await document.exitFullscreen().catch(() => {});
+            }
+            return;
+        }
+        try {
+            await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+        } catch (_error) {
+            this.renderer.showToast("這個瀏覽器無法切換全螢幕");
+            return;
+        }
+        try {
+            await screen.orientation?.lock?.("landscape");
+        } catch (_error) {
+            // Orientation lock is optional; fullscreen alone already frees the browser bars.
+        }
+    }
+
+    renderFullscreenToggle() {
+        const isFullscreen = Boolean(document.fullscreenElement);
+        const button = document.getElementById("fullscreen-toggle");
+        if (button) {
+            button.textContent = isFullscreen ? "離開全螢幕" : "全螢幕";
+            button.classList.toggle("active", isFullscreen);
+        }
+        if (!isFullscreen) {
+            try {
+                screen.orientation?.unlock?.();
+            } catch (_error) {
+                // Nothing to unlock.
+            }
+        }
+    }
+
+    // Keep the phone screen awake while seated at a table (needs HTTPS or localhost).
+    async syncWakeLock() {
+        const wanted = isTouchDevice()
+            && document.body.classList.contains("in-game-view")
+            && document.visibilityState === "visible";
+        if (!wanted) {
+            const lock = this.wakeLock;
+            this.wakeLock = null;
+            if (lock) {
+                try {
+                    await lock.release();
+                } catch (_error) {
+                    // Already released by the browser.
+                }
+            }
+            return;
+        }
+        if (this.wakeLock || this.wakeLockPending || !navigator.wakeLock?.request) {
+            return;
+        }
+        this.wakeLockPending = true;
+        try {
+            const lock = await navigator.wakeLock.request("screen");
+            lock.addEventListener("release", () => {
+                if (this.wakeLock === lock) this.wakeLock = null;
+            });
+            this.wakeLock = lock;
+            if (!document.body.classList.contains("in-game-view")) {
+                this.syncWakeLock();
+            }
+        } catch (_error) {
+            this.wakeLock = null;
+        } finally {
+            this.wakeLockPending = false;
+        }
+    }
+
+    // Short buzz on touch phones when the player has to act.
+    buzz(pattern = 30) {
+        if (document.visibilityState !== "visible" || this.aiEnabled || this.autoPlayEnabled) return;
+        if (!isTouchDevice()) return;
+        // Browsers refuse vibration until the player has tapped the page once.
+        if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
+        try {
+            navigator.vibrate?.(pattern);
+        } catch (_error) {
+            // Vibration is best effort.
+        }
     }
 
     handleGameUpdate(state) {
@@ -1061,7 +1224,10 @@ export class GameClient {
         this.renderer.renderState(state);
         this.gameCharacters.updateState(state, this.account?.id);
         this.gameCharacters.setEnabled(document.body.classList.contains("mode-3d"));
-        this.renderer.renderKnowledge(state.knowledge, this.trackerMarks);
+        // History and tile tracker are ~250 elements: only rebuild them while the panel is open.
+        if (this.infoPanelOpen) {
+            this.renderer.renderKnowledge(state.knowledge, this.trackerMarks);
+        }
         this.updateTurnState(state);
         this.updateAiToggle(state);
         this.updateRoomControls(state);
@@ -1198,8 +1364,12 @@ export class GameClient {
 
     updateTurnState(state) {
         const me = state.players.find((player) => player.uid === this.account?.id);
+        const wasMyTurn = this.myTurn;
         this.myTurn = Boolean(me && state.current_turn_idx === me.idx && state.state === "PLAYER_TURN");
         this.renderer.setDiscardEnabled(this.myTurn);
+        if (this.myTurn && !wasMyTurn) {
+            this.buzz(25);
+        }
     }
 
     updateAiToggle(state) {
@@ -1437,6 +1607,9 @@ export class GameClient {
         }
         window.localStorage.setItem("tw_mahjong_info_open", this.infoPanelOpen ? "1" : "0");
         this.renderPanelToggle();
+        if (this.infoPanelOpen) {
+            this.renderer.renderKnowledge(this.latestState?.knowledge, this.trackerMarks);
+        }
     }
 
     toggleChatPanel() {
@@ -1576,6 +1749,10 @@ export class GameClient {
 function formatSigned(value) {
     const number = Number(value || 0);
     return number > 0 ? `+${number}` : String(number);
+}
+
+function isTouchDevice() {
+    return Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
 }
 
 function formatDuration(seconds) {

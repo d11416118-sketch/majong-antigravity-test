@@ -406,5 +406,11 @@ public class MainActivity extends Activity {
         public void openHostDialog() {
             mainHandler.post(MainActivity.this::showServerControlDialog);
         }
+
+        // The floating host button sits on the player's melds, so the page hides it at the table.
+        @JavascriptInterface
+        public void setHostButtonVisible(boolean visible) {
+            mainHandler.post(() -> hostControlButton.setVisibility(visible ? View.VISIBLE : View.GONE));
+        }
     }
 }

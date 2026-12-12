@@ -1,5 +1,23 @@
-import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+// three.js (~1.3 MB) is only downloaded and parsed when the character is about
+// to be shown, so the login screen and the 2D table never pay for it.
+let THREE = null;
+let GLTFLoaderClass = null;
+
+async function loadThree() {
+    if (!THREE) {
+        const [threeModule, loaderModule] = await Promise.all([
+            import("three"),
+            import("three/addons/loaders/GLTFLoader.js"),
+        ]);
+        THREE = threeModule;
+        GLTFLoaderClass = loaderModule.GLTFLoader;
+    }
+    return THREE;
+}
+
+// Phones and tablets: lighter model, no shadows, 30 fps.
+const LOW_POWER = Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+const LOW_POWER_FRAME_MS = 1000 / 30;
 
 const homeView = document.getElementById("view-home");
 const container = document.getElementById("lobby-character");
@@ -10,6 +28,7 @@ const loadingLabel = container?.querySelector(".character-loading");
 let started = false;
 let viewer = null;
 let activeCharacterId = "default";
+let frameInView = !("IntersectionObserver" in window);
 
 const characters = container
     ? [
@@ -18,7 +37,7 @@ const characters = container
               label: "預設",
               fullLabel: "預設角色",
               type: "gltf",
-              url: container.dataset.modelDefault || container.dataset.modelUrl,
+              url: (LOW_POWER && container.dataset.modelLite) || container.dataset.modelDefault || container.dataset.modelUrl,
           },
           {
               id: "flair",
@@ -44,15 +63,32 @@ if (homeView && container && canvas) {
     });
 
     const tryStart = () => {
-        if (!started && !homeView.classList.contains("hidden")) {
+        if (!started && frameInView && !homeView.classList.contains("hidden")) {
             started = true;
-            viewer = startLobbyCharacter();
-            setCharacterId(activeCharacterId);
+            loadThree()
+                .then(() => {
+                    viewer = startLobbyCharacter();
+                    setCharacterId(activeCharacterId);
+                })
+                .catch((error) => showModelError(error));
         }
+        viewer?.wake();
     };
+
+    if ("IntersectionObserver" in window) {
+        // On phones the character sits below the play buttons: wait until it scrolls near.
+        new IntersectionObserver(
+            (entries) => {
+                frameInView = entries.some((entry) => entry.isIntersecting);
+                tryStart();
+            },
+            { rootMargin: "160px 0px" }
+        ).observe(container);
+    }
 
     tryStart();
     new MutationObserver(tryStart).observe(homeView, { attributes: true, attributeFilter: ["class"] });
+    document.addEventListener("visibilitychange", tryStart);
 }
 
 function startLobbyCharacter() {
@@ -62,18 +98,18 @@ function startLobbyCharacter() {
             canvas,
             alpha: true,
             antialias: true,
-            powerPreference: "high-performance",
+            powerPreference: LOW_POWER ? "low-power" : "high-performance",
         });
     } catch (error) {
         showModelError(error);
         return null;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, LOW_POWER ? 1.5 : 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = !LOW_POWER;
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(34, 1, 0.01, 100);
@@ -84,7 +120,7 @@ function startLobbyCharacter() {
     addLights(scene);
     addStage(scene);
 
-    const gltfLoader = new GLTFLoader();
+    const gltfLoader = new GLTFLoaderClass();
     let activeMixer = null;
     let loadToken = 0;
     let loadedCharacterId = "";
@@ -122,6 +158,7 @@ function startLobbyCharacter() {
 
             container.classList.remove("model-loading", "model-error");
             container.classList.add("model-ready");
+            wake();
         };
 
         const onError = (error) => {
@@ -146,13 +183,27 @@ function startLobbyCharacter() {
         renderer.setSize(width, height, false);
         camera.aspect = width / height;
         camera.updateProjectionMatrix();
+        frameCamera(camera);
+        wake();
     };
 
-    new ResizeObserver(resize).observe(container);
-    resize();
-
     const clock = new THREE.Clock();
-    const render = () => {
+    let frameRequest = 0;
+    let lastFrameAt = 0;
+
+    // The loop only runs while the character is actually on screen.
+    const shouldRender = () => frameInView && !document.hidden && !homeView.classList.contains("hidden");
+
+    const render = (now) => {
+        frameRequest = 0;
+        if (!shouldRender()) {
+            return;
+        }
+        frameRequest = requestAnimationFrame(render);
+        if (LOW_POWER && now - lastFrameAt < LOW_POWER_FRAME_MS - 2) {
+            return;
+        }
+        lastFrameAt = now;
         const delta = Math.min(clock.getDelta(), 0.05);
         if (activeMixer) {
             activeMixer.update(delta);
@@ -161,11 +212,20 @@ function startLobbyCharacter() {
             modelGroup.rotation.y += delta * 0.22;
         }
         renderer.render(scene, camera);
-        requestAnimationFrame(render);
     };
-    render();
 
-    return { loadCharacter };
+    function wake() {
+        if (!frameRequest && shouldRender()) {
+            clock.getDelta();
+            frameRequest = requestAnimationFrame(render);
+        }
+    }
+
+    new ResizeObserver(resize).observe(container);
+    resize();
+    wake();
+
+    return { loadCharacter, wake };
 }
 
 async function loadFbxModel(url) {
@@ -277,8 +337,20 @@ function fitModel(model, group, camera) {
     model.position.copy(center).multiplyScalar(-scale);
     group.add(model);
 
-    const fittedHeight = size.y * scale;
-    camera.position.set(0, fittedHeight * 0.08, 4.15);
+    camera.userData.fittedHeight = size.y * scale;
+    frameCamera(camera);
+}
+
+// Default close-up framing; on wide, short frames (phones in landscape) back off
+// so the whole figure fits instead of losing the head.
+function frameCamera(camera) {
+    const fittedHeight = camera.userData.fittedHeight ?? 3.15;
+    let distance = 4.15;
+    if (LOW_POWER && camera.aspect > 1.15) {
+        const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+        distance = Math.max(distance, (fittedHeight * 0.56) / Math.tan(halfFov));
+    }
+    camera.position.set(0, fittedHeight * 0.08, distance);
     camera.lookAt(0, fittedHeight * 0.04, 0);
 }
 

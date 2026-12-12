@@ -45,6 +45,8 @@ export class Renderer {
         this.recommendedTileIndex = null;
         this.myUid = null;
         this.myIdx = -1;
+        // Last rendered data per seat element: unchanged seats are not rebuilt.
+        this.seatSignatures = new WeakMap();
 
         this.discardButton = document.getElementById("discard-button");
         this.actionBar = document.getElementById("action-bar");
@@ -144,7 +146,14 @@ export class Renderer {
             if (!seat) return;
             const isDiscardTurn = state.state === "PLAYER_TURN" && state.current_turn_idx === player.idx;
             const isResponseTurn = state.state === "WAIT_RESPONSE" && actorUids.has(player.uid);
-            this.renderSeat(seat, player, isDiscardTurn, isResponseTurn, player.uid === this.myUid);
+            const isMe = player.uid === this.myUid;
+            const latestDiscard = state.last_discard && state.last_discard.from_idx === player.idx
+                ? state.last_discard.tile
+                : null;
+            const signature = seatSignature(player, isDiscardTurn, isResponseTurn, isMe, latestDiscard);
+            if (this.seatSignatures.get(seat) === signature) return;
+            this.seatSignatures.set(seat, signature);
+            this.renderSeat(seat, player, isDiscardTurn, isResponseTurn, isMe, latestDiscard);
         });
         this.setRecommendedTileIndex(this.recommendedTileIndex);
     }
@@ -297,7 +306,11 @@ export class Renderer {
 
     renderDecisionTimer(seconds) {
         if (!this.countdown) return;
-        this.countdown.textContent = `${Math.max(0, Math.ceil(seconds))}s`;
+        // Ticks 4x per second: only touch the DOM when the shown number changes.
+        const text = `${Math.max(0, Math.ceil(seconds))}s`;
+        if (this.countdown.textContent !== text) {
+            this.countdown.textContent = text;
+        }
         this.countdown.classList.toggle("urgent", seconds <= 3);
     }
 
@@ -308,6 +321,7 @@ export class Renderer {
     }
 
     async animateDiscard(event) {
+        if (isTouchDevice() && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
         const seat = this.seatForPlayer(event.player_idx);
         if (!seat) return;
 
@@ -336,7 +350,8 @@ export class Renderer {
         const startY = sourceRect.top + sourceRect.height / 2;
         const dx = targetPoint.x - startX;
         const dy = targetPoint.y - startY;
-        const endScale = Math.max(0.62, Math.min(0.82, 28 / sourceRect.width));
+        const [minScale, maxScale] = isTouchDevice() ? [0.42, 0.85] : [0.62, 0.82];
+        const endScale = Math.max(minScale, Math.min(maxScale, targetPoint.tileW / sourceRect.width));
 
         try {
             const animation = floating.animate(
@@ -388,10 +403,22 @@ export class Renderer {
     nextDiscardPoint(target) {
         const rect = target.getBoundingClientRect();
         const count = target.querySelectorAll(".tile").length;
-        const tileW = 28;
-        const tileH = 38;
-        const gap = 3;
-        const pad = 4;
+        // Measure the real discard tile size: it shrinks on phones.
+        let sample = target.querySelector(".tile");
+        let probe = null;
+        if (!sample) {
+            probe = this.createTile("1m", { small: true });
+            probe.style.visibility = "hidden";
+            target.appendChild(probe);
+            sample = probe;
+        }
+        const sampleRect = sample.getBoundingClientRect();
+        probe?.remove();
+        const style = window.getComputedStyle(target);
+        const tileW = sampleRect.width || 28;
+        const tileH = sampleRect.height || 38;
+        const gap = parseFloat(style.columnGap) || 3;
+        const pad = parseFloat(style.paddingLeft) || 4;
         const columns = Math.max(1, Math.floor((rect.width - pad * 2 + gap) / (tileW + gap)));
         const col = count % columns;
         const row = Math.floor(count / columns);
@@ -399,10 +426,11 @@ export class Renderer {
         return {
             x: rect.left + pad + col * (tileW + gap) + tileW / 2,
             y: rect.top + pad + row * (tileH + gap) + tileH / 2,
+            tileW,
         };
     }
 
-    renderSeat(seat, player, isDiscardTurn, isResponseTurn, isMe) {
+    renderSeat(seat, player, isDiscardTurn, isResponseTurn, isMe, latestDiscard = null) {
         seat.classList.toggle("active-turn", isDiscardTurn);
         seat.classList.toggle("active-response", isResponseTurn);
         seat.innerHTML = "";
@@ -454,6 +482,11 @@ export class Renderer {
         const discards = document.createElement("div");
         discards.className = "discard-row";
         (player.discards || player.graveyard || []).forEach((tile) => discards.appendChild(this.createTile(tile, { small: true })));
+        // Outline the tile this player just threw, so it is easy to spot on a small screen.
+        const newest = discards.lastElementChild;
+        if (latestDiscard && newest?.dataset.tile === latestDiscard) {
+            newest.classList.add("latest-discard");
+        }
         seat.appendChild(discards);
     }
 
@@ -471,7 +504,7 @@ export class Renderer {
         const suitChar = tile === "BACK" ? "back-face" : tile.slice(-1);
         el.className = `tile tile-${suitChar}`;
         el.dataset.tile = tile;
-        el.textContent = tileLabel(tile);
+        fillTileFace(el, tile);
 
         if (options.hidden) {
             el.classList.add("tile-back");
@@ -741,6 +774,57 @@ function formatHistory(event, namesByIdx) {
 
 function tileLabel(tile) {
     return TILE_LABELS[tile] ?? tile ?? "";
+}
+
+function isTouchDevice() {
+    return Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+}
+
+// Number tiles get a big rank and a small suit ("1" over "萬") so they read at a glance.
+function fillTileFace(el, tile) {
+    const label = tileLabel(tile);
+    const suit = tile.slice(-1);
+    if (label.length === 2 && ["m", "p", "s"].includes(suit)) {
+        // One wrapper keeps the tile a single grid item, so text flows exactly as plain "1萬".
+        const face = document.createElement("span");
+        face.className = "tile-face";
+        const rank = document.createElement("span");
+        rank.className = "tile-rank";
+        rank.textContent = label[0];
+        const suitLabel = document.createElement("span");
+        suitLabel.className = "tile-suit";
+        suitLabel.textContent = label[1];
+        face.append(rank, suitLabel);
+        el.append(face);
+        el.setAttribute("aria-label", label);
+    } else {
+        el.textContent = label;
+    }
+}
+
+function seatSignature(player, isDiscardTurn, isResponseTurn, isMe, latestDiscard) {
+    return JSON.stringify([
+        player.uid,
+        player.name,
+        player.theme_id,
+        player.score,
+        isMe ? player.hand : null,
+        player.hand_count,
+        player.melds,
+        player.flowers,
+        player.discards || player.graveyard,
+        player.connected,
+        player.ai_enabled,
+        player.auto_play_enabled,
+        player.guoshui,
+        player.di_ting,
+        player.declared_ting,
+        player.rank_name,
+        isDiscardTurn,
+        isResponseTurn,
+        isMe,
+        latestDiscard,
+    ]);
 }
 
 function statusBadges(player) {

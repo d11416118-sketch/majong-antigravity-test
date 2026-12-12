@@ -1,8 +1,24 @@
-import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+// three.js is loaded only when the player switches the table to 3D.
+let THREE = null;
+let GLTFLoaderClass = null;
+
+async function loadThree() {
+    if (!THREE) {
+        const [threeModule, loaderModule] = await Promise.all([
+            import("three"),
+            import("three/addons/loaders/GLTFLoader.js"),
+        ]);
+        THREE = threeModule;
+        GLTFLoaderClass = loaderModule.GLTFLoader;
+    }
+    return THREE;
+}
+
+// Phones and tablets: no shadows and 30 fps.
+const LOW_POWER = Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+const LOW_POWER_FRAME_MS = 1000 / 30;
 
 const POSITIONS = ["bottom", "right", "top", "left"];
-const CENTER = new THREE.Vector3(0, 0, 0);
 const MODEL_FRONT_OFFSET = Math.PI;
 const TARGET_MODEL_HEIGHT = 11.8;
 
@@ -17,7 +33,8 @@ export class GameCharacters {
     constructor({ canvas, stage }) {
         this.canvas = canvas;
         this.stage = stage;
-        this.modelUrl = canvas?.dataset.modelUrl;
+        // Phones draw four copies of the light model (about a tenth of the triangles).
+        this.modelUrl = (LOW_POWER && canvas?.dataset.modelLite) || canvas?.dataset.modelUrl;
         this.renderer = null;
         this.scene = null;
         this.camera = null;
@@ -30,7 +47,10 @@ export class GameCharacters {
         this.enabled = false;
         this.started = false;
         this.ready = false;
-        this.clock = new THREE.Clock();
+        this.clock = null;
+        this.frameRequest = 0;
+        this.lastFrameAt = 0;
+        document.addEventListener("visibilitychange", () => this.wake());
     }
 
     setEnabled(enabled) {
@@ -44,6 +64,7 @@ export class GameCharacters {
             this.start();
             this.resize();
             this.syncPlayers();
+            this.wake();
         }
     }
 
@@ -58,24 +79,30 @@ export class GameCharacters {
             return;
         }
         this.started = true;
+        loadThree()
+            .then(() => this.initScene())
+            .catch((error) => this.showError(error));
+    }
 
+    initScene() {
         try {
             this.renderer = new THREE.WebGLRenderer({
                 canvas: this.canvas,
                 alpha: true,
                 antialias: true,
-                powerPreference: "high-performance",
+                powerPreference: LOW_POWER ? "low-power" : "high-performance",
             });
         } catch (error) {
             this.showError(error);
             return;
         }
 
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6));
+        this.clock = new THREE.Clock();
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, LOW_POWER ? 1.25 : 1.6));
         this.renderer.outputColorSpace = THREE.SRGBColorSpace;
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.renderer.toneMappingExposure = 1.02;
-        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.enabled = !LOW_POWER;
 
         this.scene = new THREE.Scene();
         this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
@@ -86,14 +113,16 @@ export class GameCharacters {
         this.addSeatMarkers();
         new ResizeObserver(() => this.resize()).observe(this.stage);
 
-        new GLTFLoader().load(
+        new GLTFLoaderClass().load(
             this.modelUrl,
             (gltf) => this.handleModelLoaded(gltf.scene),
             undefined,
             (error) => this.showError(error)
         );
 
-        this.render();
+        this.resize();
+        this.syncPlayers();
+        this.wake();
     }
 
     addLights() {
@@ -221,11 +250,24 @@ export class GameCharacters {
         this.camera.updateProjectionMatrix();
     }
 
-    render() {
-        requestAnimationFrame(() => this.render());
-        if (!this.renderer || !this.scene || !this.camera || !this.enabled) {
+    // The loop runs only while 3D mode is on and the page is visible.
+    wake() {
+        if (!this.frameRequest && this.renderer && this.enabled && !document.hidden) {
+            this.clock?.getDelta();
+            this.frameRequest = requestAnimationFrame((now) => this.render(now));
+        }
+    }
+
+    render(now = performance.now()) {
+        this.frameRequest = 0;
+        if (!this.renderer || !this.scene || !this.camera || !this.enabled || document.hidden) {
             return;
         }
+        this.frameRequest = requestAnimationFrame((time) => this.render(time));
+        if (LOW_POWER && now - this.lastFrameAt < LOW_POWER_FRAME_MS - 2) {
+            return;
+        }
+        this.lastFrameAt = now;
 
         const delta = Math.min(this.clock.getDelta(), 0.05);
         this.players.forEach((entry) => {
@@ -345,6 +387,6 @@ function cloneNodeShared(source) {
 }
 
 function faceCenter(group) {
-    group.lookAt(CENTER);
+    group.lookAt(0, 0, 0);
     group.rotateY(MODEL_FRONT_OFFSET);
 }
