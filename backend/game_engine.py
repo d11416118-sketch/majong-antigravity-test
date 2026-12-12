@@ -59,6 +59,7 @@ class GameEngine:
         self.discard_counts: Dict[str, int] = {}
         self.total_discard_count = 0
         self.opening_claim_occurred = False
+        self.must_discard_after_claim = False
 
     def add_player(self, uid: str, name: str) -> bool:
         if len(self.players) >= 4 or self.get_player(uid):
@@ -104,6 +105,7 @@ class GameEngine:
         self.discard_counts = {player.uid: 0 for player in self.players}
         self.total_discard_count = 0
         self.opening_claim_occurred = False
+        self.must_discard_after_claim = False
 
         for player in self.players:
             player.reset_for_new_round()
@@ -145,7 +147,7 @@ class GameEngine:
             raise ValueError("宣告聽牌後只能摸什麼打什麼")
 
         can_clear_guoshui = player.guoshui and player.guoshui_safe_draw
-        if not player.guoshui and can_hu(player.hand, None, len(player.melds)):
+        if self._can_win_by_self_draw(player):
             self._mark_guoshui(player)
 
         tile = player.hand.pop(tile_index)
@@ -362,6 +364,7 @@ class GameEngine:
             player.melds.append({"type": "CHI", "tile": tile, "tiles": meld_tiles, "from_idx": from_idx})
             self._record_event("CLAIM", uid=player.uid, player_idx=player.idx, action="CHI", tile=tile, tiles=meld_tiles, from_idx=from_idx)
             self._enter_player_turn(player.idx)
+            self.must_discard_after_claim = True
             return {"status": "CLAIM", "type": "CHI"}
 
         if action_type == "PON":
@@ -372,6 +375,7 @@ class GameEngine:
             player.melds.append({"type": "PON", "tile": tile, "tiles": [tile, tile, tile], "from_idx": from_idx})
             self._record_event("CLAIM", uid=player.uid, player_idx=player.idx, action="PON", tile=tile, tiles=[tile, tile, tile], from_idx=from_idx)
             self._enter_player_turn(player.idx)
+            self.must_discard_after_claim = True
             return {"status": "CLAIM", "type": "PON"}
 
         if action_type == "KANG":
@@ -403,11 +407,18 @@ class GameEngine:
                 raise ValueError("目前處於過水狀態，不能自摸")
             if not self._can_self_draw_current_tile(player):
                 raise ValueError("宣告聽牌後，明槓補牌不可自摸")
+            if not can_hu(player.hand, None, len(player.melds)):
+                raise ValueError("牌型尚未完成，不能自摸")
             return self._finish_hu({"uid": uid, "type": "HU", "tile": tile or self.last_drawn_tile or (player.hand[-1] if player.hand else None), "from_idx": player.idx, "is_zimo": True})
+
+        if action_type in {"ANKANG", "BUKANG"} and self.must_discard_after_claim:
+            raise ValueError("吃牌或碰牌後必須先打出一張牌")
 
         if action_type == "ANKANG":
             if not tile or player.hand.count(tile) < 4:
                 raise ValueError("暗槓牌數量不足")
+            if self._can_win_by_self_draw(player):
+                self._mark_guoshui(player)
             for _ in range(4):
                 player.remove_tile(tile)
             player.melds.append(
@@ -428,6 +439,8 @@ class GameEngine:
             pon = next((meld for meld in player.melds if meld["type"] == "PON" and meld["tile"] == tile), None)
             if not pon or tile not in player.hand:
                 raise ValueError("補槓條件不足")
+            if self._can_win_by_self_draw(player):
+                self._mark_guoshui(player)
             qiang_gang_actions = self._qiang_gang_actions(player, tile)
             if qiang_gang_actions:
                 self.pending_kang = {
@@ -470,21 +483,18 @@ class GameEngine:
         player = self.players[idx]
         actions: List[Dict] = []
 
-        if (
-            not player.guoshui
-            and self._can_self_draw_current_tile(player)
-            and can_hu(player.hand, None, len(player.melds))
-        ):
+        if self._can_win_by_self_draw(player):
             actions.append({"uid": player.uid, "type": "HU", "tile": self.last_drawn_tile or (player.hand[-1] if player.hand else None)})
 
-        counts = {tile: player.hand.count(tile) for tile in set(player.hand) if not is_flower(tile)}
-        for tile, count in counts.items():
-            if count == 4:
-                actions.append({"uid": player.uid, "type": "ANKANG", "tile": tile})
+        if not self.must_discard_after_claim:
+            counts = {tile: player.hand.count(tile) for tile in set(player.hand) if not is_flower(tile)}
+            for tile, count in counts.items():
+                if count == 4:
+                    actions.append({"uid": player.uid, "type": "ANKANG", "tile": tile})
 
-        for meld in player.melds:
-            if meld["type"] == "PON" and meld["tile"] in player.hand:
-                actions.append({"uid": player.uid, "type": "BUKANG", "tile": meld["tile"]})
+            for meld in player.melds:
+                if meld["type"] == "PON" and meld["tile"] in player.hand:
+                    actions.append({"uid": player.uid, "type": "BUKANG", "tile": meld["tile"]})
 
         actions.extend(self.ting_discard_options(idx))
         return actions
@@ -662,12 +672,7 @@ class GameEngine:
         payer = self.get_player(pending.get("payer_uid")) if pending.get("payer_uid") else None
         can_combine_hand = (
             winner.idx == self.current_turn_idx
-            and self._can_self_draw_current_tile(winner)
-            and can_hu(
-                winner.hand,
-                None,
-                len(winner.melds),
-            )
+            and self._can_win_by_self_draw(winner)
         )
         flower_type = pending["type"]
         self.pending_flower_win = None
@@ -695,6 +700,14 @@ class GameEngine:
         self.last_draw_context = None
         self.last_replacement_source = None
         self.last_draw_is_haidi = False
+        self.must_discard_after_claim = False
+
+    def _can_win_by_self_draw(self, player: Player) -> bool:
+        return (
+            not player.guoshui
+            and self._can_self_draw_current_tile(player)
+            and can_hu(player.hand, None, len(player.melds))
+        )
 
     def _can_self_draw_current_tile(self, player: Player) -> bool:
         return not (
@@ -867,6 +880,8 @@ class GameEngine:
             and is_zimo
             and player.idx != self.dealer_idx
             and self.normal_draw_counts.get(player.uid, 0) == 1
+            and self.discard_counts.get(player.uid, 0) == 0
+            and not player.melds
         )
         is_ren_hu = bool(
             not flower_only
@@ -900,7 +915,7 @@ class GameEngine:
             if player.idx == self.dealer_idx:
                 result["total"] += 1
                 result["breakdown"].append({"name": "莊家", "value": 1})
-            if self.lian_zhuang > 0:
+            if player.idx == self.dealer_idx and self.lian_zhuang > 0:
                 value = self.lian_zhuang * 2
                 result["total"] += value
                 result["breakdown"].append({"name": f"連莊 x{self.lian_zhuang}", "value": value})

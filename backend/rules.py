@@ -176,7 +176,13 @@ def _seat_distance(from_idx: Optional[int], player_idx: Optional[int]) -> int:
 
 def get_ting_tiles(hand: List[str], melds: List[Dict]) -> List[str]:
     meld_count = len(melds)
-    return [tile for tile in all_play_tiles() if can_hu(hand, tile, meld_count)]
+    owned = _all_tile_counts(hand, melds)
+    # 自己已用掉四張的牌不可能再出現，不算聽牌。
+    return [
+        tile
+        for tile in all_play_tiles()
+        if owned[tile] < 4 and can_hu(hand, tile, meld_count)
+    ]
 
 
 def calculate_fan(
@@ -220,7 +226,7 @@ def calculate_fan(
         total += 1
         breakdown.append({"name": "莊家", "value": 1})
 
-    if lian_zhuang > 0:
+    if is_dealer and lian_zhuang > 0:
         value = lian_zhuang * 2
         total += value
         breakdown.append({"name": f"連莊 x{lian_zhuang}", "value": value})
@@ -295,27 +301,32 @@ def calculate_fan(
             total += color_fan["value"]
             breakdown.append(color_fan)
 
-    if not is_all_honors and _has_all_triplets(decompositions, concealed_tiles, melds):
-        total += 4
-        breakdown.append({"name": "碰碰胡", "value": 4})
-    elif _has_pinfu(
-        decompositions,
-        melds,
-        flowers,
-        seat_wind,
-        round_wind,
-        is_zimo,
-        is_du_ting,
-    ):
-        total += 2
-        breakdown.append({"name": "平胡", "value": 2})
-
-    concealed_triplet_fan = _concealed_triplet_fan(
-        _max_concealed_triplets(decompositions, melds, hand, winning_tile, is_zimo)
-    )
-    if concealed_triplet_fan:
-        total += concealed_triplet_fan["value"]
-        breakdown.append(concealed_triplet_fan)
+    # 同一副牌只能採用一種拆法，取台數最高的那一種。
+    shape_fans: List[Dict] = []
+    for candidate in [[decomp] for decomp in decompositions] or [[]]:
+        fans: List[Dict] = []
+        if not is_all_honors and _has_all_triplets(candidate, concealed_tiles, melds):
+            fans.append({"name": "碰碰胡", "value": 4})
+        elif _has_pinfu(
+            candidate,
+            melds,
+            flowers,
+            seat_wind,
+            round_wind,
+            is_zimo,
+            is_du_ting,
+        ):
+            fans.append({"name": "平胡", "value": 2})
+        concealed_triplet_fan = _concealed_triplet_fan(
+            _max_concealed_triplets(candidate, melds, hand, winning_tile, is_zimo)
+        )
+        if concealed_triplet_fan:
+            fans.append(concealed_triplet_fan)
+        if sum(fan["value"] for fan in fans) > sum(fan["value"] for fan in shape_fans):
+            shape_fans = fans
+    for fan in shape_fans:
+        total += fan["value"]
+        breakdown.append(fan)
 
     kang_fan = _kang_fan(melds)
     if kang_fan:
