@@ -19,3 +19,8 @@ android/build/
 android/app/build/
 android/local.properties
 *.apk
+.venv-build/
+build/
+dist/
+/TaiwanMahjong*.exe
+/TaiwanMahjong*.dmg

@@ -16,3 +16,9 @@ data
 tests
 .pytest_cache
 .mypy_cache
+.venv-build
+build
+dist
+*.exe
+*.dmg
+*.apk

@@ -71,8 +71,9 @@ python scripts/cleanup_test_accounts.py --apply
 
 ## 系統需求
 
-- 建議使用 Docker Desktop（包含 Docker Compose）。Windows 使用者必須先啟動 Docker Desktop 並等待引擎就緒。
-- 若不使用 Docker，則需要 Python 3.10 或更新版本、`pip` 與 Python 虛擬環境支援；此專案主要以 Python 3.10 驗證。
+- 使用桌面版（`.exe`／`.app`）不需要安裝 Python 或 Docker。Windows 需有 Microsoft Edge WebView2，Windows 11 已內建。
+- 使用 Docker 時需要 Docker Desktop（包含 Docker Compose），並先等待引擎就緒。
+- 從原始碼執行時需要 Python 3.10 或更新版本、`pip` 與 Python 虛擬環境支援；此專案主要以 Python 3.10 驗證。
 - 現代瀏覽器，例如 Chrome、Edge、Firefox 或 Safari。
 - 多人區網遊戲時，主機與其他裝置必須位於可互相連線的同一個區域網路。
 - Node.js 不是執行遊戲的必要條件；只有在執行 JavaScript 語法檢查時才需要。
@@ -82,19 +83,42 @@ python scripts/cleanup_test_accounts.py --apply
 
 請將 `<repository-url>` 與 `<repository-folder>` 換成實際的 GitHub 倉庫網址及下載後的資料夾名稱。下列指令不依賴任何開發者電腦上的固定路徑。
 
-### GitHub Download ZIP：Windows 最短流程
+### 桌面版：Windows .exe／macOS .app（推薦）
 
-1. 在 GitHub 專案頁面按 `Code` → `Download ZIP`。
-2. 將 ZIP 完整解壓縮到一般資料夾；不要直接在壓縮檔預覽視窗內執行。
-3. 安裝並啟動 Docker Desktop，等待狀態顯示引擎已就緒。
-4. 若要使用千問 AI，在主機安裝 Ollama，然後執行 `ollama pull qwen3:4b`。只使用真人或 Python 備援 AI 時可略過。
-5. 雙擊 `start_game.bat`。它會建置並啟動容器，等健康檢查通過後才打開瀏覽器。
-6. 主機使用 `http://localhost:5001/`；同一 Wi-Fi 的其他玩家使用 `http://<主機IPv4>:5001/`。
-7. 遊戲結束後雙擊 `stop_game.bat`。帳號與紀錄仍保留在解壓縮目錄的 `data/mahjong.db`。
+一般玩家不需要安裝 Python 或 Docker。桌面版會自己啟動遊戲伺服器並開啟獨立視窗；同一 Wi-Fi 的朋友仍可用首頁顯示的區網網址連進來。
 
-第一次啟動需要下載 Docker 基礎映像與 Python 套件，因此會比之後啟動久。若移動遊戲資料夾，請連同 `data/` 一起移動，才能保留原有帳號。
+| 系統 | 檔案 | 第一次開啟 |
+| --- | --- | --- |
+| Windows 10／11 | `TaiwanMahjong.exe` | 直接雙擊。若出現藍色 SmartScreen 警告，按「其他資訊」→「仍要執行」。防火牆詢問時允許「私人網路」，朋友才連得進來。 |
+| Mac（M 系列晶片） | `TaiwanMahjong-Mac-AppleSilicon.dmg` | 打開 DMG，把程式拖進「應用程式」。第一次會被系統擋下，請到「系統設定」→「隱私權與安全性」按「強制打開」。 |
+| Mac（Intel 晶片） | `TaiwanMahjong-Mac-Intel.dmg` | 同上。 |
 
-### 建議方式：Docker
+會出現警告是因為程式沒有購買 Microsoft／Apple 的開發者簽章。
+
+帳號與紀錄的位置：
+
+- 程式旁邊若已有 `data/mahjong.db`，會直接沿用。把 `TaiwanMahjong.exe` 放在原本的遊戲資料夾，舊帳號就會保留。
+- 否則 Windows 存在 `%LOCALAPPDATA%\TaiwanMahjong`，macOS 存在 `~/Library/Application Support/TaiwanMahjong`。記錄檔 `mahjong.log` 也固定放在這裡。
+- 若要使用 Ollama 或其他 AI，將 `.env` 放在程式旁邊或上述資料夾。
+
+自行打包：
+
+- Windows：雙擊 `build_windows_exe.bat`，完成後產生 `TaiwanMahjong.exe`。
+- macOS 版只能在 macOS 上打包，但不需要自己有 Mac：在 GitHub 倉庫的 **Actions → Build desktop apps → Run workflow** 執行，完成後從 Artifacts 下載。推送 `v` 開頭的標籤時，三個版本會一起放到 Releases。
+- 有 Mac 時也可以在專案根目錄執行：
+
+```bash
+python3 -m venv .venv-build
+.venv-build/bin/python -m pip install -r desktop/requirements.txt
+.venv-build/bin/python -m PyInstaller --noconfirm --clean desktop/TaiwanMahjong.spec
+open dist
+```
+
+### Windows：用 `start_game.bat` 啟動
+
+已安裝 Python 與 `requirements.txt` 套件的開發者，可以雙擊 `start_game.bat`，它會直接用本機 Python 啟動伺服器並開啟瀏覽器，不需要 Docker。
+
+### 替代方式：Docker
 
 ```powershell
 git clone <repository-url>
@@ -103,9 +127,7 @@ docker compose config
 docker compose up --build
 ```
 
-Windows 也可以直接雙擊 `start_game.bat`。這個檔案不再呼叫不確定版本的 `python` 或 `pip`，而是先確認 Docker、Compose 與 Docker Desktop 引擎可用，再執行 Docker 建置、啟動及健康檢查。
-
-第一次建置會下載 Python 基礎映像並安裝套件，之後只在 `Dockerfile`、程式或相依檔案變更時重建相關層。要停止服務可雙擊 `stop_game.bat`，或執行：
+第一次建置會下載 Python 基礎映像並安裝套件，之後只在 `Dockerfile`、程式或相依檔案變更時重建相關層。要停止服務請執行：
 
 ```powershell
 docker compose down
@@ -470,8 +492,10 @@ node --check static/js/renderer.js
 .
 ├─ app.py                     # Flask-SocketIO 事件、房間與連線生命週期
 ├─ run_server.py              # Python 伺服器入口，會顯示本機及區網網址
-├─ start_game.bat             # Windows Docker 啟動腳本
-├─ stop_game.bat              # Windows Docker 停止腳本
+├─ desktop_app.py             # 桌面版入口（獨立視窗）
+├─ desktop/                   # 桌面版打包設定
+├─ build_windows_exe.bat      # 打包 Windows .exe
+├─ start_game.bat             # 用本機 Python 啟動
 ├─ Dockerfile                 # 遊戲伺服器映像
 ├─ compose.yml                # 連接埠、資料庫掛載與 Ollama 主機連線
 ├─ RULES.md                   # 本版本完整遊戲規則與台數表

@@ -446,6 +446,7 @@ export class GameClient {
 
         const preferAiFill =
             Boolean(window.MahjongAndroid) ||
+            Boolean(window.pywebview) ||
             window.matchMedia?.("(pointer: coarse)")?.matches ||
             window.innerWidth <= 960;
 
