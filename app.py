@@ -2102,6 +2102,13 @@ def run_decision_timeout(room_id: str, decision_seq: int, timeout_seconds: Optio
         timeout_discard_current_player(room_id, decision_seq)
 
 
+def legal_discard_indices(game: GameEngine, player) -> List[int]:
+    """After declaring ting, only the tile just drawn may be discarded."""
+    if player.declared_ting and game.last_drawn_tile:
+        return [index for index, tile in enumerate(player.hand) if tile == game.last_drawn_tile]
+    return list(range(len(player.hand)))
+
+
 def timeout_discard_current_player(room_id: str, decision_seq: int) -> None:
     if room_id not in rooms:
         return
@@ -2114,13 +2121,7 @@ def timeout_discard_current_player(room_id: str, decision_seq: int) -> None:
         return
 
     player = game.players[game.current_turn_idx]
-    legal_indices = list(range(len(player.hand)))
-    if player.declared_ting and game.last_drawn_tile:
-        legal_indices = [
-            index
-            for index, tile in enumerate(player.hand)
-            if tile == game.last_drawn_tile
-        ]
+    legal_indices = legal_discard_indices(game, player)
     if not legal_indices:
         return
 
@@ -2267,7 +2268,12 @@ def perform_ai_step(room_id: str, ai_control_seq: Optional[int] = None) -> bool:
         )
         return True
 
-    tile_index = VisibleMahjongAI.choose_discard(game, player.idx)
+    legal_indices = legal_discard_indices(game, player)
+    if player.declared_ting and legal_indices:
+        # No choice to make; any other tile is rejected and would stall the seat until the timeout.
+        tile_index = legal_indices[0]
+    else:
+        tile_index = VisibleMahjongAI.choose_discard(game, player.idx)
     if (
         not is_ai_controlled(room_id, player.uid)
         or (ai_control_seq is not None and not is_ai_task_current(room_id, ai_control_seq))

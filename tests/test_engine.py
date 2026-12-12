@@ -1464,6 +1464,30 @@ class TestSocketRooms(unittest.TestCase):
         self.assertFalse(app_module.is_ai_controlled(room_id, "u0"))
         self.assertNotIn("u0", room["next_round_votes"])
 
+    def test_program_player_discards_drawn_tile_after_declaring_ting(self):
+        for flag in ("ai_enabled", "auto_play_enabled"):
+            with self.subTest(flag=flag):
+                room_id = app_module.create_room_state("custom", None, False, 10)
+                room = app_module.rooms[room_id]
+                game = room["game"]
+                for idx in range(4):
+                    game.add_player(f"u{idx}", f"P{idx}")
+                    room["players"].append({"uid": f"u{idx}", "name": f"P{idx}", "connected": True, flag: idx == 0})
+                game.start_game()
+                room["state"] = "GAME"
+                player = game.players[0]
+                game.current_turn_idx = 0
+                player.hand = TestGameEngine.waiting_on_9m() + ["5z"]
+                player.declared_ting = True
+                game.last_drawn_tile = "5z"
+
+                with patch.object(app_module.socketio, "start_background_task"), patch.object(
+                    VisibleMahjongAI, "choose_discard", return_value=0
+                ):
+                    self.assertTrue(app_module.perform_ai_step(room_id))
+
+                self.assertEqual(player.discards, ["5z"])
+
     def test_unranked_room_can_start_a_fresh_match_after_four_rematch_votes(self):
         clients = [app_module.socketio.test_client(app_module.app) for _ in range(4)]
         for idx, client in enumerate(clients):
