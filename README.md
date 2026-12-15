@@ -81,7 +81,17 @@ python scripts/cleanup_test_accounts.py --apply
 
 ## 下載與安裝
 
-請將 `<repository-url>` 與 `<repository-folder>` 換成實際的 GitHub 倉庫網址及下載後的資料夾名稱。下列指令不依賴任何開發者電腦上的固定路徑。
+**一般玩家請直接到 [Releases 頁面](https://github.com/d11416118-sketch/majong-antigravity-test/releases/latest) 下載安裝檔**，不需要下載原始碼：
+
+| 裝置 | 下載的檔案 |
+| --- | --- |
+| Windows 10／11 | `TaiwanMahjong-Windows.exe` |
+| Mac（M 系列晶片） | `TaiwanMahjong-Mac-AppleSilicon.dmg` |
+| Mac（Intel 晶片） | `TaiwanMahjong-Mac-Intel.dmg` |
+| Android 手機／平板 | `TaiwanMahjong-Android.apk` |
+| iPhone／iPad | 沒有安裝檔，請用 Safari 連到主機的網址遊玩（見「PWA 與手機瀏覽器使用」）。 |
+
+以下是從原始碼執行的方式。請將 `<repository-url>` 與 `<repository-folder>` 換成實際的 GitHub 倉庫網址及下載後的資料夾名稱。下列指令不依賴任何開發者電腦上的固定路徑。
 
 ### 桌面版：Windows .exe／macOS .app（推薦）
 
@@ -89,7 +99,7 @@ python scripts/cleanup_test_accounts.py --apply
 
 | 系統 | 檔案 | 第一次開啟 |
 | --- | --- | --- |
-| Windows 10／11 | `TaiwanMahjong.exe` | 直接雙擊。若出現藍色 SmartScreen 警告，按「其他資訊」→「仍要執行」。防火牆詢問時允許「私人網路」，朋友才連得進來。 |
+| Windows 10／11 | `TaiwanMahjong-Windows.exe`（自行打包時為 `TaiwanMahjong.exe`） | 直接雙擊。若出現藍色 SmartScreen 警告，按「其他資訊」→「仍要執行」。防火牆詢問時允許「私人網路」，朋友才連得進來。 |
 | Mac（M 系列晶片） | `TaiwanMahjong-Mac-AppleSilicon.dmg` | 打開 DMG，把程式拖進「應用程式」。第一次會被系統擋下，請到「系統設定」→「隱私權與安全性」按「強制打開」。 |
 | Mac（Intel 晶片） | `TaiwanMahjong-Mac-Intel.dmg` | 同上。 |
 
@@ -104,7 +114,7 @@ python scripts/cleanup_test_accounts.py --apply
 自行打包：
 
 - Windows：雙擊 `build_windows_exe.bat`，完成後產生 `TaiwanMahjong.exe`。
-- macOS 版只能在 macOS 上打包，但不需要自己有 Mac：在 GitHub 倉庫的 **Actions → Build desktop apps → Run workflow** 執行，完成後從 Artifacts 下載。推送 `v` 開頭的標籤時，三個版本會一起放到 Releases。
+- macOS 版只能在 macOS 上打包，但不需要自己有 Mac：在 GitHub 倉庫的 **Actions → Build desktop apps → Run workflow** 執行，完成後從 Artifacts 下載。推送 `v` 開頭的標籤時，三個版本會一起放到 Releases。Android APK 不在這個自動流程裡，要另外用 `build_android_apk.bat` 打包後手動上傳到 Releases。
 - 有 Mac 時也可以在專案根目錄執行：
 
 ```bash
@@ -372,7 +382,7 @@ Ollama 最多有 120 秒產生結果。若超時、服務未啟動、模型不�
 
 專案已內建以 Chaquopy 封裝 Python 3.10 + Flask-SocketIO 的 Android 專案（`android/`），編譯後產出獨立安裝包 `taiwan-mahjong-android.apk`：
 
-1. 將專案根目錄的 `taiwan-mahjong-android.apk` 傳送到 Android 手機或平板並安裝（若出現未知來源提示，請允許安裝）。
+1. 用手機瀏覽器到 [Releases 頁面](https://github.com/d11416118-sketch/majong-antigravity-test/releases/latest) 下載 `TaiwanMahjong-Android.apk` 並安裝（若出現未知來源提示，請允許安裝）。自行打包的 APK 會在專案根目錄的 `taiwan-mahjong-android.apk`，這個檔案不會上傳到 GitHub。
 2. 打開 **「台灣麻將」** App，App 會在手機背景自動啟動內建 Python 麻將伺服器（`0.0.0.0:5001`）並進入遊戲畫面。
 3. **單人／不滿四人隨時開打**：
    - 在首頁點擊 **「測試開房 (單機4視窗)」**（手機上會自動建立房間並補滿 3 位 AI 立即開局）。
