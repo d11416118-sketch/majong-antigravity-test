@@ -574,7 +574,7 @@ export class Renderer {
         const breakdown = data.score_breakdown?.breakdown || [];
         const rows = breakdown.map((item) => `<li><span>${escapeHtml(item.name)}</span><strong>+${item.value}</strong></li>`).join("");
         const resultTitle = data.winner_uid ? `${escapeHtml(data.winner_name)} 胡牌` : "流局";
-        const winTile = data.winning_tile ? `<div class="win-tile">${tileLabel(data.winning_tile)}</div>` : "";
+        const winTile = data.winning_tile ? `<div class="win-tile">${escapeHtml(tileLabel(data.winning_tile))}</div>` : "";
 
         const playerNames = new Map((this.lastState?.players || []).map((player) => [player.uid, player.name]));
         const scoreDeltas = data.score_deltas || {};

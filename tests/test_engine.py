@@ -453,6 +453,22 @@ class TestGameEngine(unittest.TestCase):
         hedi_names = [item["name"] for item in hedi_result["payload"]["score_breakdown"]["breakdown"]]
         self.assertIn("河底撈魚", hedi_names)
 
+    def test_self_draw_ignores_client_tile(self):
+        for drawn, expected in (("1m", "1m"), (None, "9m")):
+            with self.subTest(drawn=drawn):
+                game = self.make_priority_game()
+                game.players[0].hand = self.waiting_on_9m() + ["9m"]
+                game.last_drawn_tile = drawn
+                result = game.apply_self_action("u0", "HU", "<img src=x onerror=alert(1)>")
+                self.assertEqual(result["payload"]["winning_tile"], expected)
+
+    def test_kang_rejects_invalid_client_tile(self):
+        game = self.make_priority_game()
+        game.players[0].hand = self.waiting_on_9m()
+        for action in ("ANKANG", "BUKANG"):
+            with self.subTest(action=action), self.assertRaises(ValueError):
+                game.apply_self_action("u0", action, "<img src=x onerror=alert(1)>")
+
     def test_replacement_draw_hu_is_gang_shang_kai_hua(self):
         game = self.make_priority_game()
         game.players[0].hand = self.waiting_on_9m()
