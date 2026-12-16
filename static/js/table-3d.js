@@ -592,35 +592,24 @@ export class Table3D {
         }
     }
 
-    // Where the hand comes from and how it is turned: it faces the table centre from the
-    // player's seat, with the arm bending back to that player's right shoulder.
+    // Keep each short sleeve angled back toward its own seat.
     planHand(position, isMe) {
         const seat = this.seatMatrices[position];
         const seatQuaternion = new THREE.Quaternion().setFromRotationMatrix(seat);
         const quaternion = seatQuaternion.clone()
             .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI + HAND_YAW, 0)))
             .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(HAND_PITCH, 0, -0.14)));
-        // The elbow points out to the player's right, a little down and back.
-        const pole = new THREE.Vector3(0.8, -0.75, 0.35).applyQuaternion(seatQuaternion);
-
-        let shoulder;
+        const sleeveDirection = new THREE.Vector3(0.48, 0.04, 1).normalize().applyQuaternion(seatQuaternion);
         let rest;
         if (isMe && this.handFrame) {
-            // Your arm comes in over the bottom right corner of the screen, nearer the camera
-            // than your tiles so it passes over them; the hand rises from below the screen.
+            // The local hand rises from below the screen.
             const camera = this.camera;
             const depth = camera.position.distanceTo(this.handFrame.origin);
-            const onScreen = (x, y, distance) => {
-                const point = new THREE.Vector3(x, y, 0.5).unproject(camera).sub(camera.position);
-                return camera.position.clone().addScaledVector(point.normalize(), distance);
-            };
-            shoulder = onScreen(1.05, -1.55, depth * 0.45);
-            rest = onScreen(0.3, -1.4, depth * 0.85);
-            pole.copy(new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion)).add(new THREE.Vector3(0, -1, 0));
+            const ray = new THREE.Vector3(0.3, -1.4, 0.5).unproject(camera).sub(camera.position);
+            rest = camera.position.clone().addScaledVector(ray.normalize(), depth * 0.85);
         } else {
             const spot = CHARACTER_SPOTS[position] || { x: 0, z: 69 };
             const side = position === "right" ? SIDE_CHARACTER_BACK : position === "left" ? -SIDE_CHARACTER_BACK : 0;
-            shoulder = new THREE.Vector3(spot.x + side + 9, CHARACTER_HEAD_ABOVE_TABLE - 24, spot.z - 14).applyMatrix4(seat);
             rest = new THREE.Vector3(spot.x + side + 7, 11, spot.z - 26).applyMatrix4(seat);
         }
 
@@ -634,9 +623,8 @@ export class Table3D {
             rig: this.handRig(isMe ? "me" : position, isMe),
             isMe,
             quaternion,
-            shoulder,
+            sleeveDirection,
             rest,
-            pole,
             times: { grab, carry, impact, release, end: release + HAND_STEPS.retract },
             impacted: false,
         };
@@ -1166,7 +1154,7 @@ export class Table3D {
 
         rig.setGrip(grip);
         rig.setOpacity(opacity);
-        rig.pose(handPosition, quaternion, handScale, hand.shoulder, hand.pole);
+        rig.pose(handPosition, quaternion, handScale, hand.sleeveDirection);
         posed.add(rig);
         return true;
     }
