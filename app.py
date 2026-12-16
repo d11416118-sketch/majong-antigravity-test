@@ -140,9 +140,12 @@ def is_bot_uid(uid: Optional[str]) -> bool:
 
 
 @socketio.on("register_account")
-def handle_register_account(data):
+def handle_register_account(data=None):
+    data = data if isinstance(data, dict) else {}
     try:
-        account = account_manager.register((data or {}).get("username", ""), (data or {}).get("password", ""))
+        account = account_manager.register(
+            data.get("username", ""), data.get("password", ""), source=request.remote_addr or request.sid
+        )
     except AccountError as exc:
         emit_error(str(exc))
         return
@@ -152,21 +155,37 @@ def handle_register_account(data):
 
 
 @socketio.on("login_account")
-def handle_login_account(data):
+def handle_login_account(data=None):
+    data = data if isinstance(data, dict) else {}
     try:
-        account = account_manager.login((data or {}).get("username", ""), (data or {}).get("password", ""))
+        account = account_manager.login(
+            data.get("username", ""), data.get("password", ""), source=request.remote_addr or request.sid
+        )
     except AccountError as exc:
         emit_error(str(exc))
         return
 
+    revoke_sockets(account["id"], keep_sid=request.sid)
     authenticate_socket(account)
     emit_auth_success(account)
     resume_active_room(account)
 
 
+@socketio.on("logout_account")
+def handle_logout_account(_data=None):
+    account = require_account()
+    if not account:
+        return
+    account_manager.logout(account["id"])
+    revoke_sockets(account["id"])
+    emit("logged_out", {})
+    emit_social_updates_to_online()
+
+
 @socketio.on("resume_session")
-def handle_resume_session(data):
-    account = account_manager.resume((data or {}).get("token", ""))
+def handle_resume_session(data=None):
+    token = data.get("token") if isinstance(data, dict) else None
+    account = account_manager.resume(token, source=request.remote_addr or request.sid)
     if not account:
         emit("auth_failed", {})
         return
@@ -258,24 +277,34 @@ def handle_join_room(data):
 
 @socketio.on("disconnect")
 def handle_disconnect(_reason=None):
-    account = socket_accounts.pop(request.sid, None)
-    if not account:
-        return
+    if request.sid in socket_accounts:
+        detach_socket(request.sid)
+        emit_social_updates_to_online()
 
-    remove_from_matchmaking(account["id"])
-    unregister_online_socket(account["id"], request.sid)
-    emit_social_updates_to_online()
 
-    room_id = rooms_by_uid.get(account["id"])
-    if not room_id or room_id not in rooms:
-        return
+def detach_socket(sid: str, *, revoke=False, replacing=False) -> None:
+    uid = socket_accounts.pop(sid)["id"]
+    if revoke:
+        for room in socketio.server.rooms(sid, namespace="/"):
+            if room != sid:
+                socketio.server.leave_room(sid, room, namespace="/")
+    unregister_online_socket(uid, sid)
+    if uid not in online_sessions or any(item["sid"] == sid for item in matchmaking_queue):
+        remove_from_matchmaking(uid)
 
-    # Reconnects can briefly leave more than one live socket for an account.
-    # Start only this player's grace period after its final socket is gone.
-    if account["id"] in online_account_ids():
-        return
+    room_id = rooms_by_uid.get(uid)
+    if room_id in rooms and uid not in online_sessions and not replacing:
+        if revoke:
+            set_player_connected(room_id, uid, False)
+        schedule_player_offline(room_id, uid)
 
-    schedule_player_offline(room_id, account["id"])
+
+def revoke_sockets(uid: str, keep_sid: Optional[str] = None) -> None:
+    for sid in list(online_sessions.get(uid, {}).get("sids", ())):
+        if sid != keep_sid:
+            detach_socket(sid, revoke=True, replacing=keep_sid is not None)
+            if sid != request.sid:
+                socketio.emit("auth_failed", {}, to=sid)
 
 
 @socketio.on("set_ai_enabled")
@@ -708,6 +737,9 @@ def handle_chat_send(data):
 
 
 def authenticate_socket(account: Dict) -> None:
+    previous = socket_accounts.get(request.sid)
+    if previous and previous["id"] != account["id"]:
+        detach_socket(request.sid, revoke=True)
     socket_accounts[request.sid] = account
     join_room(account["id"])
     register_online_socket(account["id"], request.sid)
@@ -733,7 +765,7 @@ def emit_auth_success(account: Dict) -> None:
 def require_account() -> Optional[Dict]:
     account = socket_accounts.get(request.sid)
     if not account:
-        emit_error("Please login first")
+        emit_error("請先登入")
     return account
 
 

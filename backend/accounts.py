@@ -6,6 +6,7 @@ import re
 import secrets
 import sqlite3
 import time
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -18,6 +19,40 @@ DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "mahjong.db"
 
 class AccountError(ValueError):
     pass
+
+
+AUTH_ATTEMPTS = 5
+AUTH_WINDOW_SECONDS = 5 * 60
+AUTH_MAX_KEYS = 4096
+TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60
+
+
+class AttemptLimiter:
+    def __init__(self):
+        self.entries = OrderedDict()
+
+    def check(self, *keys):
+        now = time.monotonic()
+        while self.entries and next(iter(self.entries.values()))[1] <= now:
+            self.entries.popitem(last=False)
+        if any(self.entries.get(key, (0, 0))[0] >= AUTH_ATTEMPTS for key in keys):
+            raise AccountError("嘗試次數過多，請稍後再試")
+
+    def record(self, *keys):
+        deadline = time.monotonic() + AUTH_WINDOW_SECONDS
+        for key in keys:
+            count, _ = self.entries.pop(key, (0, 0))
+            self.entries[key] = (count + 1, deadline)
+            if len(self.entries) > AUTH_MAX_KEYS:
+                self.entries.popitem(last=False)
+
+    def reset(self, *keys):
+        for key in keys:
+            self.entries.pop(key, None)
+
+
+def token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 STARTING_COINS = 10
@@ -67,9 +102,14 @@ class AccountManager:
             path = PROJECT_ROOT / path
         self.db_path = path.resolve()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.attempts = AttemptLimiter()
         self._init_db()
 
-    def register(self, username: str, password: str) -> Dict:
+    def register(self, username: str, password: str, *, source=None) -> Dict:
+        if source is not None:
+            key = ("register", source)
+            self.attempts.check(key)
+            self.attempts.record(key)
         username = self._normalize_username(username)
         self._validate_password(password)
         account_id = f"acct_{secrets.token_hex(8)}"
@@ -81,10 +121,10 @@ class AccountManager:
             with self._connect() as conn:
                 conn.execute(
                     """
-                    INSERT INTO accounts (id, username, salt, password_hash, session_token, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT INTO accounts (id, username, salt, password_hash, session_token, token_issued_at, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (account_id, username, salt, password_hash, token, int(time.time())),
+                    (account_id, username, salt, password_hash, token_digest(token), int(time.time()), int(time.time())),
                 )
                 conn.execute(
                     """
@@ -96,12 +136,30 @@ class AccountManager:
                     (account_id, username, "default", "classic", STARTING_COINS, int(time.time())),
                 )
         except sqlite3.IntegrityError as exc:
-            raise AccountError("Username already exists") from exc
+            raise AccountError("此帳號已被使用") from exc
 
         return {"id": account_id, "username": username, "token": token, "active_room_id": None}
 
-    def login(self, username: str, password: str) -> Dict:
-        username = self._normalize_username(username)
+    def login(self, username: str, password: str, *, source=None) -> Dict:
+        keys = [("login", source)] if source is not None else []
+        try:
+            username = self._normalize_username(username)
+        except AccountError:
+            self.attempts.check(*keys)
+            self.attempts.record(*keys)
+            raise
+        keys.append(("username", username))
+        self.attempts.check(*keys)
+        try:
+            account = self._login(username, password)
+        except AccountError:
+            self.attempts.record(*keys)
+            raise
+        self.attempts.reset(*keys)
+        return account
+
+    def _login(self, username: str, password: str) -> Dict:
+        self._validate_password(password)
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM accounts WHERE username = ?", (username,)).fetchone()
 
@@ -114,7 +172,10 @@ class AccountManager:
 
         token = secrets.token_urlsafe(32)
         with self._connect() as conn:
-            conn.execute("UPDATE accounts SET session_token = ? WHERE id = ?", (token, row["id"]))
+            conn.execute(
+                "UPDATE accounts SET session_token = ?, token_issued_at = ? WHERE id = ?",
+                (token_digest(token), int(time.time()), row["id"]),
+            )
 
         return {
             "id": row["id"],
@@ -123,14 +184,41 @@ class AccountManager:
             "active_room_id": row["active_room_id"],
         }
 
-    def resume(self, token: str) -> Optional[Dict]:
-        if not token:
-            return None
-
+    def logout(self, account_id: str) -> None:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM accounts WHERE session_token = ?", (token,)).fetchone()
+            conn.execute(
+                "UPDATE accounts SET session_token = NULL, token_issued_at = NULL WHERE id = ?",
+                (account_id,),
+            )
 
-        if not row:
+    def resume(self, token: str, *, source=None) -> Optional[Dict]:
+        key = ("resume", source)
+        if source is not None:
+            try:
+                self.attempts.check(key)
+            except AccountError:
+                return None
+        account = self._resume(token)
+        if source is not None:
+            if account:
+                self.attempts.reset(key)
+            else:
+                self.attempts.record(key)
+        return account
+
+    def _resume(self, token: str) -> Optional[Dict]:
+        if not isinstance(token, str) or not token:
+            return None
+        try:
+            digest = token_digest(token)
+        except UnicodeEncodeError:
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM accounts WHERE session_token = ? AND token_issued_at > ?",
+                (digest, int(time.time()) - TOKEN_TTL_SECONDS),
+            ).fetchone()
+        if not row or not hmac.compare_digest(digest, row["session_token"]):
             return None
 
         return {
@@ -481,11 +569,25 @@ class AccountManager:
                     salt TEXT NOT NULL,
                     password_hash TEXT NOT NULL,
                     session_token TEXT,
+                    token_issued_at INTEGER,
                     active_room_id TEXT,
                     created_at INTEGER NOT NULL
                 )
                 """
             )
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(accounts)")}
+            if "token_issued_at" not in columns:
+                conn.execute("ALTER TABLE accounts ADD COLUMN token_issued_at INTEGER")
+            now = int(time.time())
+            for row in conn.execute("SELECT id, session_token, token_issued_at FROM accounts WHERE session_token IS NOT NULL"):
+                token = row["session_token"]
+                digest = token.lower() if re.fullmatch(r"[0-9a-fA-F]{64}", token) else token_digest(token)
+                if token != digest or row["token_issued_at"] is None:
+                    conn.execute(
+                        "UPDATE accounts SET session_token = ?, token_issued_at = COALESCE(token_issued_at, ?) WHERE id = ?",
+                        (digest, now, row["id"]),
+                    )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_accounts_token ON accounts(session_token)")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS player_profiles (
@@ -877,9 +979,9 @@ class AccountManager:
 
     @staticmethod
     def _normalize_username(username: str) -> str:
-        value = (username or "").strip()
-        if len(value) < 3 or len(value) > 20:
-            raise AccountError("Username must be 3-20 characters")
+        value = username.strip() if isinstance(username, str) else ""
+        if not 3 <= len(value) <= 20 or re.search(r"[\ud800-\udfff]", value):
+            raise AccountError("帳號須為 3 至 20 個有效字元")
         return value
 
     @staticmethod
@@ -905,8 +1007,8 @@ class AccountManager:
 
     @staticmethod
     def _validate_password(password: str) -> None:
-        if len(password or "") < 6:
-            raise AccountError("Password must be at least 6 characters")
+        if not isinstance(password, str) or len(password) < 6 or re.search(r"[\ud800-\udfff]", password):
+            raise AccountError("密碼至少須有 6 個有效字元")
 
     @staticmethod
     def _hash_password(password: str, salt: str) -> str:
