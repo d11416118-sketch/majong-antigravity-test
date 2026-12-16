@@ -45,11 +45,15 @@ import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.URI;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends Activity {
     private static final int PORT = 5001;
@@ -64,7 +68,42 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private PyObject pythonServerModule;
-    private String currentTargetUrl = "http://127.0.0.1:" + PORT + "/";
+    private static final String LOCAL_URL = "http://127.0.0.1:" + PORT + "/";
+    private String currentTargetUrl = LOCAL_URL;
+
+    private static String origin(String url) {
+        if (url == null) return null;
+        try {
+            URI uri = URI.create(url);
+            boolean https = "https".equalsIgnoreCase(uri.getScheme());
+            if (!https && !"http".equalsIgnoreCase(uri.getScheme())) return null;
+            String host = uri.getHost();
+            int port = uri.getPort();
+            if (host == null || uri.getRawUserInfo() != null || port == 0 || port > 65535) {
+                return null;
+            }
+            if (port == -1) port = https ? 443 : 80;
+            return (https ? "https://" : "http://") + host.toLowerCase(Locale.ROOT) + ":" + port;
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    private boolean allowed(String url) {
+        String source = origin(url);
+        return source != null && (source.equals(origin(LOCAL_URL))
+                || source.equals("http://localhost:" + PORT)
+                || source.equals(origin(currentTargetUrl)));
+    }
+
+    private void openExternal(Uri uri) {
+        if (origin(uri.toString()) == null) return;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE));
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(this, "無法開啟外部瀏覽器", Toast.LENGTH_SHORT).show();
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -92,7 +131,20 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return false;
+                if (allowed(request.getUrl().toString())) return false;
+                if (request.isForMainFrame()) openExternal(request.getUrl());
+                return true;
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                // POST 與歷史導覽可能略過 shouldOverrideUrlLoading。
+                if (!allowed(url)) {
+                    view.stopLoading();
+                    openExternal(Uri.parse(url));
+                    view.loadUrl(currentTargetUrl);
+                }
             }
 
             @Override
@@ -231,9 +283,7 @@ public class MainActivity extends Activity {
                 mainHandler.post(() -> {
                     SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
                     String savedUrl = prefs.getString(PREF_CUSTOM_SERVER, "");
-                    currentTargetUrl = (savedUrl != null && !savedUrl.trim().isEmpty())
-                            ? savedUrl.trim()
-                            : "http://127.0.0.1:" + PORT + "/";
+                    currentTargetUrl = origin(savedUrl) != null ? savedUrl : LOCAL_URL;
                     webView.loadUrl(currentTargetUrl);
                 });
             } else if (attempt < 60) {
@@ -336,8 +386,12 @@ public class MainActivity extends Activity {
                             custom = "http://" + custom;
                         }
                     }
+                    if (!custom.isEmpty() && origin(custom) == null) {
+                        Toast.makeText(this, "請輸入有效的 HTTP 或 HTTPS 網址", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
                     prefs.edit().putString(PREF_CUSTOM_SERVER, custom).apply();
-                    currentTargetUrl = custom.isEmpty() ? ("http://127.0.0.1:" + PORT + "/") : custom;
+                    currentTargetUrl = custom.isEmpty() ? LOCAL_URL : custom;
                     webView.loadUrl(currentTargetUrl);
                     Toast.makeText(this, "已切換至：" + currentTargetUrl, Toast.LENGTH_SHORT).show();
                 })
@@ -350,7 +404,7 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("用回本機主機", (dialog, which) -> {
                     prefs.edit().remove(PREF_CUSTOM_SERVER).apply();
-                    currentTargetUrl = "http://127.0.0.1:" + PORT + "/";
+                    currentTargetUrl = LOCAL_URL;
                     webView.loadUrl(currentTargetUrl);
                     Toast.makeText(this, "已切回本機伺服器", Toast.LENGTH_SHORT).show();
                 })
@@ -370,7 +424,14 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
-            webView.goBack();
+            android.webkit.WebBackForwardList history = webView.copyBackForwardList();
+            if (history.getCurrentIndex() > 0
+                    && allowed(history.getItemAtIndex(history.getCurrentIndex() - 1).getUrl())) {
+                webView.goBack();
+            } else {
+                webView.clearHistory();
+                webView.loadUrl(currentTargetUrl);
+            }
         } else {
             new AlertDialog.Builder(this)
                     .setTitle("離開台灣麻將")
@@ -392,6 +453,17 @@ public class MainActivity extends Activity {
     public class AndroidBridge {
         @JavascriptInterface
         public String getLanUrlsJson() {
+            // Bridge 在背景執行緒呼叫，getUrl 只能在 UI 執行緒讀取。
+            FutureTask<Boolean> check = new FutureTask<>(() -> allowed(webView.getUrl()));
+            mainHandler.post(check);
+            try {
+                if (!check.get(1, TimeUnit.SECONDS)) return "[]";
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return "[]";
+            } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+                return "[]";
+            }
             List<String> ips = detectDeviceLanIps();
             StringBuilder sb = new StringBuilder("[");
             for (int i = 0; i < ips.size(); i++) {
@@ -404,13 +476,19 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void openHostDialog() {
-            mainHandler.post(MainActivity.this::showServerControlDialog);
+            mainHandler.post(() -> {
+                if (allowed(webView.getUrl())) showServerControlDialog();
+            });
         }
 
         // The floating host button sits on the player's melds, so the page hides it at the table.
         @JavascriptInterface
         public void setHostButtonVisible(boolean visible) {
-            mainHandler.post(() -> hostControlButton.setVisibility(visible ? View.VISIBLE : View.GONE));
+            mainHandler.post(() -> {
+                if (allowed(webView.getUrl())) {
+                    hostControlButton.setVisibility(visible ? View.VISIBLE : View.GONE);
+                }
+            });
         }
     }
 }

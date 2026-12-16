@@ -7,15 +7,17 @@
 成功回傳 0，失敗回傳 1，供打包後檢查使用。
 """
 
+import http.client
+import json
 import logging
 import os
+import secrets
 import socket
 import sys
 import tempfile
 import threading
 import time
 import traceback
-import urllib.request
 import webbrowser
 from pathlib import Path
 
@@ -88,12 +90,77 @@ def redirect_output(log_path: Path) -> None:
     sys.stderr = sys.stderr or stream
 
 
-def is_mahjong_server(port: int) -> bool:
+def is_mahjong_server(port: int, startup_token: str = "") -> bool:
+    # 直接連回本機，不使用系統代理，也不跟隨重新導向。
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3) as response:
-            return b"static/js/socket.io.js" in response.read()
-    except (OSError, ValueError):
+        conn.request("GET", "/", headers={"X-Mahjong-Probe": "1"})
+        with conn.getresponse() as response:
+            if response.status != 200 or response.headers.get_content_type() != "text/html":
+                return False
+            if startup_token and response.getheader("X-Mahjong-Startup") != startup_token:
+                return False
+            body = response.read(512 * 1024)
+            markers = (b"static/js/socket.io.js", b'id="lobby-lan-share"', b'id="lobby-fill-ai-button"')
+            if not all(marker in body for marker in markers):
+                return False
+            server = response.getheader("Server", "")
+            if startup_token:
+                return True
+            if server:
+                return server.startswith(("Werkzeug/", "eventlet/"))
+        # eventlet 可能省略 Server，另核對專案的主機資訊。
+        conn.close()
+        conn.request("GET", "/api/server-info")
+        with conn.getresponse() as response:
+            if response.status != 200 or response.headers.get_content_type() != "application/json":
+                return False
+            info = json.loads(response.read(16384))
+            return (isinstance(info, dict) and info.get("port") == port
+                    and info.get("local_url") == f"http://127.0.0.1:{port}/"
+                    and isinstance(info.get("lan_urls"), list))
+    except (OSError, ValueError, http.client.HTTPException, RecursionError):
         return False
+    finally:
+        conn.close()
+
+
+def mark_startup(app, token: str) -> None:
+    from flask import request
+
+    @app.after_request
+    def identify(response):
+        if (request.path == "/" and request.remote_addr == "127.0.0.1"
+                and request.headers.get("X-Mahjong-Probe") == "1"):
+            response.headers["X-Mahjong-Startup"] = token
+        return response
+
+
+def run_browser_server() -> None:
+    """批次檔入口，保留 run_server 的區網網址與執行模式。"""
+    port = int(os.environ["PORT"])
+    url = f"http://127.0.0.1:{port}/"
+    if is_mahjong_server(port):
+        print(f"Mahjong is already running: {url}")
+        webbrowser.open(url)
+        return
+
+    import run_server
+
+    host = os.environ.get("HOST", "0.0.0.0")
+    token = secrets.token_hex(32)
+    mark_startup(run_server.app, token)
+
+    def open_when_ready():
+        for _ in range(60):
+            if is_mahjong_server(port, token):
+                webbrowser.open(url)
+                return
+            time.sleep(1)
+
+    run_server.print_urls(host, port)
+    threading.Thread(target=open_when_ready, daemon=True).start()
+    run_server.run_mahjong_server(host=host, port=port, debug=False)
 
 
 def port_is_free(port: int) -> bool:
@@ -119,11 +186,12 @@ def find_free_port(first: int) -> int:
     raise RuntimeError(f"連接埠 {first}–{first + PORT_ATTEMPTS - 1} 都被其他程式占用了。")
 
 
-def serve(host: str, port: int) -> None:
+def serve(host: str, port: int, token: str) -> None:
     global _server_error
     try:
         import app as mahjong_app
 
+        mark_startup(mahjong_app.app, token)
         logging.getLogger("werkzeug").setLevel(logging.WARNING)
         mahjong_app.run_mahjong_server(host=host, port=port, debug=False)
     except BaseException:  # 包含 werkzeug 綁定失敗時的 SystemExit
@@ -133,12 +201,13 @@ def serve(host: str, port: int) -> None:
 
 def start_server(host: str, port: int) -> None:
     os.environ["PORT"] = str(port)
-    threading.Thread(target=serve, args=(host, port), name="MahjongServer", daemon=True).start()
+    token = secrets.token_hex(32)
+    threading.Thread(target=serve, args=(host, port, token), name="MahjongServer", daemon=True).start()
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         if _server_error:
             raise RuntimeError(f"伺服器啟動失敗：\n{_server_error.strip().splitlines()[-1]}")
-        if is_mahjong_server(port):
+        if is_mahjong_server(port, token):
             return
         time.sleep(0.15)
     raise RuntimeError("伺服器啟動逾時。")
