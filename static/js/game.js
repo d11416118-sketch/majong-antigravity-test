@@ -7,6 +7,44 @@ const CHAT_MAX_IMAGE_MB = 2;
 const CHAT_MAX_IMAGE_BYTES = CHAT_MAX_IMAGE_MB * 1024 * 1024;
 const MARK_VALUES = ["無", "1", "2", "3"];
 
+function bindTableBackgrounds() {
+    const scenes = new Map([
+        ["mountains", "山巒雲海"], ["ocean", "蔚藍海岸"], ["snow", "雪峰晨曦"],
+        ["city", "台北夜景"], ["forest", "森林光影"], ["lake", "秋楓湖畔"],
+        ["aurora", "極光峽灣"], ["sakura", "櫻花庭園"], ["desert", "沙漠落日"],
+        ["waterfall", "雨林瀑布"], ["default", "跟隨主題"],
+    ]);
+    const key = "tw_mahjong_background";
+    const dialog = document.getElementById("background-dialog");
+    const options = document.getElementById("background-options");
+    const stage = document.getElementById("table-stage");
+    function apply(id) {
+        stage.style.setProperty("--scenery", id === "default" ? "" : `url("/static/backgrounds/${id}.webp")`);
+        stage.classList.toggle("has-scenery", id !== "default");
+        document.getElementById("background-name").textContent = scenes.get(id);
+        for (const button of options.children) {
+            button.setAttribute("aria-pressed", String(button.value === id));
+        }
+    }
+    for (const [id, label] of scenes) {
+        const button = document.createElement("button");
+        button.value = id;
+        button.textContent = label;
+        if (id !== "default") button.style.setProperty("--thumb", `url("/static/backgrounds/thumbs/${id}.webp")`);
+        button.addEventListener("click", () => {
+            apply(id);
+            localStorage.setItem(key, id);
+            dialog.close();
+        });
+        options.append(button);
+    }
+    const saved = localStorage.getItem(key);
+    apply(scenes.has(saved) ? saved : "default");
+    document.querySelectorAll("[data-background-picker]").forEach((button) => {
+        button.addEventListener("click", () => dialog.showModal());
+    });
+}
+
 function testClientId(client) {
     try {
         if (/^p[1-4]$/.test(client)) {
@@ -94,6 +132,11 @@ export class GameClient {
         this.table3d = new Table3D({
             canvas: document.getElementById("game-characters-canvas"),
             stage: document.getElementById("table-stage"),
+            onLook: (yaw, pitch) => {
+                if (this.roomId && this.socket.connected) {
+                    this.socket.emit("player_look", { room_id: this.roomId, yaw, pitch });
+                }
+            },
             onTileClick: (index) => this.selectTile(index),
             getSelection: () => ({
                 selected: this.renderer.selectedTileIndex,
@@ -101,6 +144,7 @@ export class GameClient {
             }),
         });
 
+        bindTableBackgrounds();
         this.bindDom();
         this.bindSocket();
         this.applyUrlHints();
@@ -186,6 +230,11 @@ export class GameClient {
     }
 
     bindSocket() {
+        this.socket.on("player_look", (pose) => {
+            if (pose.room_id === this.roomId && pose.uid !== this.account?.id) {
+                this.table3d.setLook(pose.uid, pose.yaw, pose.pitch);
+            }
+        });
         this.socket.on("connect", () => {
             const token = window.localStorage.getItem(this.tokenKey);
             if (token) {
@@ -1093,6 +1142,8 @@ export class GameClient {
     }
 
     showView(name) {
+        if (name === "home") this.table3d.clearLooks();
+        document.getElementById("background-dialog").close();
         document.querySelectorAll(".view, .game-view").forEach((view) => view.classList.add("hidden"));
         document.getElementById(`view-${name}`).classList.remove("hidden");
         document.body.classList.toggle("in-game-view", name === "game");

@@ -136,6 +136,65 @@
     perspective: 1200px;
 }
 
+#table-stage.has-scenery {
+    background: linear-gradient(#04151b45, #04151b88), var(--scenery) center / cover no-repeat;
+}
+
+#background-dialog {
+    width: min(820px, 94vw);
+    max-height: 90dvh;
+    margin: auto;
+    padding: clamp(14px, 3vw, 24px);
+    border: 1px solid #cfa76070;
+    border-radius: 18px;
+    background: #12201f;
+    color: #fff9eb;
+}
+
+#background-dialog::backdrop { background: #050a0db8; }
+#background-dialog form { display: flex; align-items: center; justify-content: space-between; }
+#background-dialog h2 { margin: 0; font-size: 21px; }
+#background-dialog p { margin: 4px 0 16px; color: #c1cdca; font-size: 14px; }
+#background-dialog form button { background: transparent; color: inherit; padding: 6px 12px; }
+#background-options {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+}
+
+#background-options button {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    aspect-ratio: 1.65;
+    padding: 10px;
+    border: 2px solid transparent;
+    border-radius: 10px;
+    background: linear-gradient(transparent 30%, #030909dc), var(--thumb, linear-gradient(#236654, #15382f)) center / cover no-repeat;
+    background-origin: border-box;
+    color: white;
+    font-size: 15px;
+    text-shadow: 0 1px 4px #000;
+}
+
+#background-options button:hover { border-color: #fff9eb; }
+#background-options button[aria-pressed="true"] { border-color: var(--gold); }
+#background-options button[aria-pressed="true"]::after {
+    content: "✓";
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    border-radius: 50%;
+    width: 23px;
+    line-height: 23px;
+    background: var(--gold);
+    color: #15231e;
+    text-shadow: none;
+}
+@media (max-width: 620px) {
+    #background-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 #game-characters-canvas {
     position: absolute;
     inset: 0;
@@ -152,7 +211,7 @@
 #table-stage.table3d-active #game-characters-canvas {
     opacity: 1;
     pointer-events: auto;
-    touch-action: manipulation;
+    touch-action: none;
 }
 
 #table-stage.table3d-active #game-table {

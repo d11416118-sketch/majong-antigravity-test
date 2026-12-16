@@ -1,4 +1,4 @@
-const CACHE_NAME = "tw-mahjong-pwa-v28";
+const CACHE_NAME = "tw-mahjong-pwa-v30";
 const SHELL_ASSETS = [
     "/",
     "/static/css/main.css",

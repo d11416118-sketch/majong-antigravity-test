@@ -345,6 +345,30 @@ def handle_join_room(data=None):
     join_room_logic(account, room_id)
 
 
+@socketio.on("player_look")
+def handle_player_look(data=None):
+    account = socket_accounts.get(request.sid)
+    if not account or not isinstance(data, dict):
+        return
+    uid = account["id"]
+    room_id = active_room_for(uid)
+    if not room_id or data.get("room_id") != room_id:
+        return
+    room = rooms[room_id]
+    if room["state"] not in ("GAME", "HAND_ENDED"):
+        return
+    player = next((p for p in room["players"] if p["uid"] == uid and p.get("connected")), None)
+    yaw, pitch = data.get("yaw"), data.get("pitch")
+    if not player or not all(type(v) in (int, float) and -1 <= v <= 1 for v in (yaw, pitch)):
+        return
+    now = time.monotonic()
+    if now - player.get("look_time", -1) < 0.05:
+        return
+    player["look_time"] = now
+    player["look"] = dict(room_id=room_id, uid=uid, yaw=yaw, pitch=pitch)
+    socketio.emit("player_look", player["look"], to=room_id, skip_sid=request.sid)
+
+
 @socketio.on("disconnect")
 def handle_disconnect(_reason=None):
     if request.sid in socket_accounts:
@@ -972,6 +996,9 @@ def rejoin_room(account: Dict, room_id: str) -> None:
 
     room = rooms[room_id]
     emit("rejoin_success", {"room_id": room_id, "state": room["state"]})
+    for player in room["players"]:
+        if player.get("look"):
+            emit("player_look", player["look"])
     emit_lobby_update(room_id)
     emit_chat_history(room_id, account["id"])
     if room["state"] == "GAME":
@@ -2059,6 +2086,9 @@ def set_player_connected(room_id: str, uid: str, connected: bool) -> None:
             was_auto_play = bool(player.get("auto_play_enabled"))
             player["connection_seq"] = int(player.get("connection_seq", 0)) + 1
             player["connected"] = bool(connected)
+            if not connected and player.pop("look", None):
+                player.pop("look_time", None)
+                socketio.emit("player_look", dict(room_id=room_id, uid=uid, yaw=0, pitch=0), to=room_id)
             player["offline_deadline"] = None
             if connected:
                 player["auto_play_enabled"] = False

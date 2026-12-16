@@ -94,6 +94,7 @@
                         </header>
                         <div id="theme-options" class="theme-options" role="radiogroup" aria-label="介面主題選擇"></div>
                         <p class="theme-note">完整介面只影響自己；房內玩家會看到你的主題名牌。</p>
+                        <button type="button" data-background-picker aria-haspopup="dialog">牌桌背景 · <span id="background-name">跟隨主題</span></button>
                     </article>
 
                     <article class="home-card matchmaking-card">
@@ -235,6 +236,7 @@
                     <button id="chat-toggle" type="button">聊天</button>
                     <button id="ai-toggle" type="button">AI OFF</button>
                     <button id="view-mode-toggle" type="button">3D</button>
+                    <button type="button" data-background-picker aria-haspopup="dialog">背景</button>
                     <button id="scoreboard-toggle" class="mobile-only" type="button">排名</button>
                     <button id="fullscreen-toggle" class="mobile-only hidden" type="button">全螢幕</button>
                     <button id="dissolve-room-button" class="danger-room-button hidden" type="button">解散房間</button>
@@ -376,6 +378,14 @@
         <button id="orientation-dismiss-btn" class="secondary-button" type="button">繼續直向遊玩</button>
     </div>
 
+    <dialog id="background-dialog" aria-labelledby="background-title">
+        <form method="dialog">
+            <h2 id="background-title">牌桌背景</h2>
+            <button aria-label="關閉">✕</button>
+        </form>
+        <p>點選風景即可套用，僅在這台裝置顯示。</p>
+        <div id="background-options"></div>
+    </dialog>
     <script src="{{ url_for('static', filename='js/socket.io.js') }}"></script>
     <script type="importmap">
         {

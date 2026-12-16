@@ -58,6 +58,31 @@ class RoomSecurityTests(unittest.TestCase):
         client.emit("join_room", {"room_id": other})
         self.assertEqual(app.rooms_by_uid[uid], other)
 
+    def test_player_look_is_scoped_and_uses_authenticated_seat(self):
+        app = self.server
+        first, uid = self.client("first")
+        second, other = self.client("second")
+        outside, _ = self.client("outside")
+        room = app.create_room_state("custom", None, False, 10)
+        for client in (first, second):
+            client.emit("join_room", {"room_id": room})
+        app.rooms[room]["state"] = "GAME"
+        pose = dict(room_id=room, uid=other, yaw=0.5, pitch=-0.3)
+        for client in (first, second, outside):
+            client.get_received()
+        outside.emit("player_look", pose)
+        first.emit("player_look", dict(pose, yaw=2))
+        first.emit("player_look", dict(pose, pitch=True))
+        first.emit("player_look", dict(pose, room_id="invalid"))
+        first.emit("player_look", pose)
+        self.assertEqual([e["args"][0] for e in second.get_received()], [dict(pose, uid=uid)])
+        self.assertFalse(first.get_received())
+        second.emit("player_look", pose)
+        self.assertEqual(first.get_received()[0]["args"][0], pose)
+        self.assertFalse(outside.get_received())
+        app.set_player_connected(room, uid, False)
+        self.assertEqual(second.get_received()[0]["args"][0], dict(pose, uid=uid, yaw=0, pitch=0))
+
     def test_failed_invites_keep_queue(self):
         app = self.server
         client, uid = self.client("queued")

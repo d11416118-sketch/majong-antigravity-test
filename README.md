@@ -4,9 +4,11 @@
   <img src="static/icons/app-icon-192.png" width="144" height="144" alt="台灣麻將 PWA 圖標">
 </p>
 
-這是一個以 Flask、Flask-SocketIO 與原生 JavaScript 製作的多人台灣麻將網頁遊戲。由一台電腦啟動遊戲伺服器，其他玩家可使用桌面或手機瀏覽器連線；最簡單的使用方式，是讓四位玩家連接同一個 Wi-Fi／區域網路，再透過六位數房號加入同一張牌桌。
+用電腦或 Android 裝置開桌，讓朋友連上同一個 Wi-Fi，在瀏覽器開啟主機顯示的網址，再輸入六位數房號，就能一起打台灣 16 張麻將。
 
-本專案目前以「可自行架設的基本麻將牌桌」為主要定位。遊戲規則與房間狀態由伺服器統一判定，瀏覽器只負責顯示牌桌、送出玩家操作及接收即時更新。
+![3D 牌桌實測，使用山巒雲海背景，右上角顯示自己的角色](docs/images/table-3d.png)
+
+每位玩家都能自由切換 2D 和 3D 牌桌，並挑選自己的風景背景。在 3D 模式下轉動視角，同桌的朋友也能看見你的角色轉頭。[查看操作方式](#3d-視角與牌桌背景)
 
 ## 主要功能
 
@@ -91,7 +93,14 @@ python scripts/cleanup_test_accounts.py --apply
 | Android 手機／平板 | `TaiwanMahjong-Android.apk` |
 | iPhone／iPad | 沒有安裝檔，請用 Safari 連到主機的網址遊玩（見「PWA 與手機瀏覽器使用」）。 |
 
-以下是從原始碼執行的方式。請將 `<repository-url>` 與 `<repository-folder>` 換成實際的 GitHub 倉庫網址及下載後的資料夾名稱。下列指令不依賴任何開發者電腦上的固定路徑。
+各版本包含的功能和安裝檔以 Releases 頁面為準。若要體驗本分支尚未發行的功能，可從原始碼啟動，或在 Windows 專案根目錄執行下列批次檔。
+
+| 平台 | 打包指令 | 產出檔案 |
+| --- | --- | --- |
+| Windows | `build_windows_exe.bat` | `TaiwanMahjong.exe` |
+| Android | `build_android_apk.bat` | `taiwan-mahjong-android.apk`（Debug 版） |
+
+以下是從原始碼執行的方式。請將 `<repository-url>` 與 `<repository-folder>` 換成實際的 GitHub 倉庫網址及下載後的資料夾名稱。
 
 ### 桌面版：Windows .exe／macOS .app（推薦）
 
@@ -243,6 +252,23 @@ LAN four clients: http://<主機區網IP>:5001/test-clients
 7. 手機遊玩時建議改為橫向顯示。
 
 `/test-clients` 是開發者用的四客戶端測試頁面，不是一般玩家必須使用的入口。
+
+### 3D 視角與牌桌背景
+
+進入牌局後，按上方的 **3D** 切換視角。手機版可先打開 **選單**。右上角會顯示自己的 3D 半身像，方便確認轉頭方向。
+
+| 操作 | 效果 |
+| --- | --- |
+| 用滑鼠或手指左右、上下拖曳牌桌 | 旋轉視角、調整俯視角度，角色跟著轉頭或抬頭低頭 |
+| 在牌桌空白處連點兩下 | 視角與頭部回正 |
+| 點選手牌 | 選牌，拖曳視角時不會誤選 |
+| 按 **2D** | 回到平面牌桌 |
+
+同房且使用 3D 模式的玩家可以互相看見頭部動作。每個人的鏡頭由自己控制。多人遊玩時，請讓主機使用支援此功能的版本。
+
+在大廳的主題區按 **牌桌背景**，或在牌局中按 **背景**，點選縮圖即可套用。兩種視角共用同一張背景。瀏覽器會在本機記住選擇，其他玩家的畫面不受影響。選 **跟隨主題** 即可恢復預設背景。
+
+![十款風景背景，包括山巒雲海、蔚藍海岸、雪峰晨曦、台北夜景、森林光影、秋楓湖畔、極光峽灣、櫻花庭園、沙漠落日和雨林瀑布](docs/images/backgrounds.png)
 
 ## 環境變數
 
@@ -493,6 +519,8 @@ python tests/check_ollama.py
 
 ```bash
 node --check static/js/game.js
+node --check static/js/table-3d.js
+node --check static/service-worker.js
 node --check static/js/renderer.js
 ```
 
@@ -521,6 +549,7 @@ node --check static/js/renderer.js
 │  └─ strategy.py             # 向聽數與牌型評分輔助
 ├─ templates/                 # HTML 頁面
 ├─ static/                    # JavaScript、CSS、模型、圖示與 PWA 檔案
+│  └─ backgrounds/            # 10 張 AI 生成的風景背景及 thumbs/ 預覽縮圖
 ├─ scripts/                   # 資料維護工具
 ├─ tests/                     # 單元、Socket.IO、規則與包裝測試
 └─ data/mahjong.db            # 執行後產生的本機 SQLite 資料庫，不應提交

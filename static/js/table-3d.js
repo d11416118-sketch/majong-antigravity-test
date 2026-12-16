@@ -1,4 +1,4 @@
-// Real 3D table: felt, every tile and the other players' characters in one three.js scene.
+// The table and the local player's portrait share a WebGL renderer.
 // three.js is loaded only when the player switches the table to 3D.
 import { createTileAtlas, createTileBodyGeometry, createTileFaceGeometry } from "./tile-models.js";
 import { createHandRig, createImpactBursts } from "./discard-hand.js";
@@ -61,13 +61,9 @@ const CHARACTER_HEAD_ABOVE_TABLE = 40;
 // Distance from the table centre to the model's centre. At rim height the body sticks out
 // 17.7 units in front of its centre (the head leans further, but above the table) and the
 // rim's outer edge is at 50: 69 leaves about one unit, less would push the body into the rim.
-const CHARACTER_SPOTS = {
-    top: { x: 0, z: 69 },
-    right: { x: 0, z: 69 },
-    left: { x: 0, z: 69 },
-};
-// Side players also move towards the far side, so they frame the table instead of covering it.
-const SIDE_CHARACTER_BACK = 16;
+const CHARACTER_DISTANCE = 69;
+// The GLB's shoulder line runs about 21 degrees towards +Z across the chest.
+const TORSO_CORRECTION = 21 * Math.PI / 180;
 // Fade band, in world height (table top = 0): fully drawn above FADE_TOP, invisible at
 // FADE_BOTTOM, not drawn below it.
 const CHARACTER_FADE_TOP = 14;
@@ -94,7 +90,11 @@ const HAND_COLORS = {
 const WIND_NAMES = ["東", "南", "西", "北"];
 
 export class Table3D {
-    constructor({ canvas, stage, onTileClick, getSelection }) {
+    constructor({ canvas, stage, onTileClick, getSelection, onLook }) {
+        this.onLook = onLook;
+        this.looks = new Map();
+        this.yaw = 0;
+        this.pitch = 0;
         this.canvas = canvas;
         this.stage = stage;
         this.onTileClick = onTileClick;
@@ -139,6 +139,7 @@ export class Table3D {
             this.discardCounts.clear();
         }
         this.enabled = next;
+        if (!next) this.changeView(0, 0);
         this.syncActiveClass();
         if (this.enabled) {
             this.start();
@@ -396,6 +397,13 @@ export class Table3D {
     handleModelLoaded(model) {
         this.characterPrototype = normalizeModel(model);
         addCharacterFade(this.characterPrototype, this.characterFade);
+        this.preview = new THREE.Scene();
+        this.preview.add(new THREE.HemisphereLight(0xffffff, 0xdde8ff, 1.8));
+        const key = new THREE.DirectionalLight(0xfff6ec, 2);
+        key.position.set(1, 2, 3);
+        this.preview.add(key);
+        this.previewCamera = new THREE.OrthographicCamera(-19, 19, 19, -19, 1, 150);
+        this.previewCamera.position.set(0, 24, 80);
         this.layout();
     }
 
@@ -422,14 +430,14 @@ export class Table3D {
         this.faceCount = 0;
         const handPicks = [];
         const seenUids = new Set();
-        const occupied = new Set();
+        const occupied = new Map();
 
         players.forEach((player) => {
             const position = POSITIONS[(player.idx - myIdx + 4) % 4];
             const seat = this.seatMatrices[position];
             const isMe = player.uid === this.myUid;
             seenUids.add(player.uid);
-            occupied.add(position);
+            occupied.set(position, player.uid);
 
             this.placeHand(seat, player, isMe, selection, handPicks);
             this.placeMelds(seat, player.melds || []);
@@ -608,9 +616,7 @@ export class Table3D {
             const ray = new THREE.Vector3(0.3, -1.4, 0.5).unproject(camera).sub(camera.position);
             rest = camera.position.clone().addScaledVector(ray.normalize(), depth * 0.85);
         } else {
-            const spot = CHARACTER_SPOTS[position] || { x: 0, z: 69 };
-            const side = position === "right" ? SIDE_CHARACTER_BACK : position === "left" ? -SIDE_CHARACTER_BACK : 0;
-            rest = new THREE.Vector3(spot.x + side + 7, 11, spot.z - 26).applyMatrix4(seat);
+            rest = new THREE.Vector3(7, 11, CHARACTER_DISTANCE - 26).applyMatrix4(seat);
         }
 
         const reach = isMe ? MY_HAND_REACH_MS : HAND_REACH_MS;
@@ -700,24 +706,26 @@ export class Table3D {
         if (!this.characterPrototype) {
             return;
         }
-        // Your own character is never drawn: the camera is where you sit.
-        ["right", "top", "left"].forEach((position) => {
+        POSITIONS.forEach((position) => {
             let character = this.characters.get(position);
             if (!character && occupied.has(position)) {
-                character = cloneNodeShared(this.characterPrototype);
-                const spot = CHARACTER_SPOTS[position];
-                const local = new THREE.Vector3(spot.x, CHARACTER_HEAD_ABOVE_TABLE - CHARACTER_HEIGHT, spot.z);
-                if (position !== "top") {
-                    // Move side players away from you (towards the far side), in world space below.
-                    local.x += position === "right" ? SIDE_CHARACTER_BACK : -SIDE_CHARACTER_BACK;
+                character = createCharacter(this.characterPrototype);
+                character.position.y = CHARACTER_HEAD_ABOVE_TABLE - CHARACTER_HEIGHT;
+                if (position === "bottom") {
+                    this.preview.add(character);
+                } else {
+                    // Centre each torso on its rail, with shoulders parallel to the tiles.
+                    character.position.z = CHARACTER_DISTANCE;
+                    character.position.x = 3; // Centre the chest after rotating the off-axis mesh.
+                    character.position.applyMatrix4(this.seatMatrices[position]);
+                    character.rotation.y = SEAT_ANGLES[position] + Math.PI + TORSO_CORRECTION;
+                    this.scene.add(character);
                 }
-                character.position.copy(local.applyMatrix4(this.seatMatrices[position]));
-                character.lookAt(0, character.position.y, 0);
-                this.scene.add(character);
                 this.characters.set(position, character);
             }
             if (character) {
                 character.visible = occupied.has(position);
+                character.uid = occupied.get(position);
             }
         });
     }
@@ -783,9 +791,10 @@ export class Table3D {
         const handBandPx = tilePx * (TILE.h / TILE.w) * 1.42 + 6;
         const reserve = Math.min(0.42, handBandPx / height);
 
-        const pitch = THREE.MathUtils.degToRad(portrait ? 66 : 50);
+        const pitch = THREE.MathUtils.degToRad((portrait ? 66 : 50) + this.pitch * 12);
         const target = new THREE.Vector3(0, 0, 4);
         const direction = new THREE.Vector3(0, Math.sin(pitch), Math.cos(pitch));
+        direction.applyAxisAngle(WORLD_UP, this.yaw * 0.48);
         const margin = 0.03;
         const availableX = 2 - 2 * margin;
         const availableY = 2 - 2 * reserve - margin;
@@ -903,6 +912,51 @@ export class Table3D {
 
     // ---------- Pointer ----------
 
+    setLook(uid, yaw, pitch) {
+        this.looks.set(uid, { yaw, pitch });
+        this.invalidate();
+    }
+
+    clearLooks() {
+        clearTimeout(this.lookTimer);
+        this.lookTimer = null;
+        this.looks.clear();
+        this.yaw = this.pitch = 0;
+        this.viewChanged = true;
+        this.drag = null;
+    }
+
+    changeView(yaw, pitch) {
+        this.yaw = yaw;
+        this.pitch = pitch;
+        this.setLook(this.myUid, yaw, pitch);
+        this.viewChanged = true;
+        // Coalesce pointer events, keeping the last position even for a short drag.
+        this.lookTimer ??= setTimeout(() => {
+            this.lookTimer = null;
+            this.onLook?.(this.yaw, this.pitch);
+        }, 90);
+    }
+
+    stepLooks(now) {
+        const blend = 1 - Math.exp(-Math.min(64, now - (this.lastLookFrame ?? now - 16)) / 65);
+        this.lastLookFrame = now;
+        let moving = false;
+        for (const character of this.characters.values()) {
+            if (!character.visible) continue;
+            const pose = this.looks.get(character.uid);
+            for (const head of character.heads) {
+                const dx = (pose?.pitch || 0) * 0.32 - head.rotation.x;
+                const dy = (pose?.yaw || 0) * 0.68 - head.rotation.y;
+                const active = Math.abs(dx) + Math.abs(dy) > 0.001;
+                head.rotation.x += dx * (active ? blend : 1);
+                head.rotation.y += dy * (active ? blend : 1);
+                moving ||= active;
+            }
+        }
+        return moving;
+    }
+
     bindPointer() {
         this.raycaster = new THREE.Raycaster();
         this.pickBox = new THREE.Box3(
@@ -914,7 +968,29 @@ export class Table3D {
             this.pickBox.expandByVector(new THREE.Vector3(0.1, 0.6, 0.6));
         }
 
+        this.canvas.title = "拖曳轉動視角，點兩下空白處回正";
+        this.canvas.addEventListener("pointerdown", (event) => {
+            if (!event.isPrimary || event.button !== 0) return;
+            this.didDrag = false;
+            this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY, yaw: this.yaw, pitch: this.pitch };
+            this.canvas.setPointerCapture(event.pointerId);
+        });
+        this.canvas.addEventListener("pointermove", (event) => {
+            const start = this.drag;
+            if (!start || start.id !== event.pointerId) return;
+            const dx = event.clientX - start.x;
+            const dy = event.clientY - start.y;
+            if (!this.didDrag && Math.hypot(dx, dy) < 7) return;
+            this.didDrag = true;
+            this.changeView(clamp(start.yaw - dx * 3 / this.viewport.width, -1, 1),
+                clamp(start.pitch + dy * 3 / this.viewport.height, -1, 1));
+        });
+        this.canvas.addEventListener("lostpointercapture", () => { this.drag = null; });
+        this.canvas.addEventListener("dblclick", (event) => {
+            if (!this.didDrag && this.pickHandTile(event) === null) this.changeView(0, 0);
+        });
         this.canvas.addEventListener("click", (event) => {
+            if (this.didDrag) return;
             const index = this.pickHandTile(event);
             if (index !== null) {
                 this.onTileClick?.(index);
@@ -922,7 +998,9 @@ export class Table3D {
         });
 
         if (CAN_HOVER) {
-            this.canvas.addEventListener("pointermove", (event) => this.setHover(this.pickHandTile(event)));
+            this.canvas.addEventListener("pointermove", (event) => {
+                if (!this.drag) this.setHover(this.pickHandTile(event));
+            });
             this.canvas.addEventListener("pointerleave", () => this.setHover(null));
         }
     }
@@ -983,10 +1061,27 @@ export class Table3D {
         if (!this.renderer || !this.enabled || document.hidden) {
             return;
         }
-        const animating = this.stepAnimations(now);
+        if (this.viewChanged) {
+            this.viewChanged = false;
+            this.fitCamera(this.viewport.width, this.viewport.height);
+            this.updateLabels();
+            this.layout();
+        }
+        const turning = this.stepLooks(now);
+        const animating = this.stepAnimations(now) || turning;
         if (this.needsRender || animating) {
             this.needsRender = false;
             this.renderer.render(this.scene, this.camera);
+            if (this.characters.get("bottom")?.visible) {
+                const { width, height } = this.viewport;
+                const size = Math.round(Math.min(width, height) * 0.21);
+                this.renderer.autoClear = false;
+                this.renderer.clearDepth();
+                this.renderer.setViewport(width - size - 8, height - size - 8, size, size);
+                this.renderer.render(this.preview, this.previewCamera);
+                this.renderer.setViewport(0, 0, width, height);
+                this.renderer.autoClear = true;
+            }
         }
         if (animating) {
             this.wake();
@@ -1178,7 +1273,7 @@ function buildFitPoints() {
         new THREE.Vector3(TABLE_HALF, 0, TABLE_HALF),
         new THREE.Vector3(0, RIM_HEIGHT, outer),
         // The head of the player across the table.
-        new THREE.Vector3(0, CHARACTER_HEAD_ABOVE_TABLE + 2, -CHARACTER_SPOTS.top.z),
+        new THREE.Vector3(0, CHARACTER_HEAD_ABOVE_TABLE + 2, -CHARACTER_DISTANCE),
     ];
 }
 
@@ -1341,11 +1436,45 @@ function normalizeModel(source) {
     return pivot;
 }
 
-// Copies share geometry and materials, so three characters cost the memory of one.
-function cloneNodeShared(source) {
+// The bundled GLB is a static mesh. Share its weights, but give each seat its own skeleton.
+function createCharacter(source) {
+    source.updateMatrixWorld(true);
+    const heads = [];
+    const character = cloneNodeShared(source, heads);
+    character.heads = heads;
+    return character;
+}
+
+function cloneNodeShared(source, heads) {
     let node;
-    if (source.isMesh || source.isSkinnedMesh) {
-        node = new THREE.Mesh(source.geometry, source.material);
+    if (source.isMesh) {
+        const geometry = source.geometry;
+        // In the normalized model the neck is 20 units below the crown, leaning forward.
+        const neck = source.worldToLocal(new THREE.Vector3(0, CHARACTER_HEIGHT - 20, 7));
+        if (!geometry.getAttribute("skinWeight")) {
+            const positions = geometry.getAttribute("position");
+            const indices = new Uint16Array(positions.count * 4);
+            const weights = new Float32Array(positions.count * 4);
+            const vertex = new THREE.Vector3();
+            for (let i = 0; i < positions.count; i++) {
+                vertex.fromBufferAttribute(positions, i).applyMatrix4(source.matrixWorld);
+                const weight = smoothstep(CHARACTER_HEIGHT - 23, CHARACTER_HEIGHT - 17, vertex.y);
+                indices[i * 4 + 1] = 1;
+                weights[i * 4] = 1 - weight;
+                weights[i * 4 + 1] = weight;
+            }
+            geometry.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(indices, 4));
+            geometry.setAttribute("skinWeight", new THREE.Float32BufferAttribute(weights, 4));
+        }
+        node = new THREE.SkinnedMesh(geometry, source.material);
+        const body = new THREE.Bone();
+        const head = new THREE.Bone();
+        head.position.copy(neck);
+        head.rotation.order = "YXZ";
+        body.add(head);
+        node.add(body);
+        node.bind(new THREE.Skeleton([body, head]));
+        heads.push(head);
         node.castShadow = source.castShadow;
         node.receiveShadow = source.receiveShadow;
         node.frustumCulled = source.frustumCulled;
@@ -1361,7 +1490,7 @@ function cloneNodeShared(source) {
 
     source.children.forEach((child) => {
         if (!child.isBone) {
-            node.add(cloneNodeShared(child));
+            node.add(cloneNodeShared(child, heads));
         }
     });
     return node;
