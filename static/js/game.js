@@ -1,5 +1,5 @@
 import { Renderer } from "./renderer.js";
-import { GameCharacters } from "./game-characters.js";
+import { Table3D } from "./table-3d.js";
 import { THEMES, applyDocumentTheme, getTheme, normalizeThemeId } from "./themes.js";
 
 const BASE_TOKEN_KEY = "tw_mahjong_token";
@@ -89,10 +89,16 @@ export class GameClient {
             onRematch: () => this.requestRematch(),
             onLeaveRoom: (queueMode) => this.leaveRoom(queueMode),
             onSticker: (stickerId) => this.sendSticker(stickerId),
+            onSelectionChange: () => this.table3d?.refreshSelection(),
         });
-        this.gameCharacters = new GameCharacters({
+        this.table3d = new Table3D({
             canvas: document.getElementById("game-characters-canvas"),
             stage: document.getElementById("table-stage"),
+            onTileClick: (index) => this.selectTile(index),
+            getSelection: () => ({
+                selected: this.renderer.selectedTileIndex,
+                recommended: this.renderer.recommendedTileIndex,
+            }),
         });
 
         this.bindDom();
@@ -1262,8 +1268,8 @@ export class GameClient {
         this.latestStateSeq = Math.max(this.latestStateSeq, this.stateSeq(state));
         this.latestState = state;
         this.renderer.renderState(state);
-        this.gameCharacters.updateState(state, this.account?.id);
-        this.gameCharacters.setEnabled(document.body.classList.contains("mode-3d"));
+        this.table3d.updateState(state, this.account?.id);
+        this.table3d.setEnabled(document.body.classList.contains("mode-3d"));
         // History and tile tracker are ~250 elements: only rebuild them while the panel is open.
         if (this.infoPanelOpen) {
             this.renderer.renderKnowledge(state.knowledge, this.trackerMarks);
@@ -1390,7 +1396,7 @@ export class GameClient {
         this.latestStateSeq = eventStateSeq;
         this.latestState = state;
         this.renderer.renderState(state);
-        this.gameCharacters.updateState(state, this.account?.id);
+        this.table3d.updateState(state, this.account?.id);
 
         if (event.player_uid === this.account?.id) {
             this.myTurn = false;
@@ -1524,7 +1530,7 @@ export class GameClient {
         };
         this.latestState = state;
         this.renderer.renderState(state);
-        this.gameCharacters.updateState(state, this.account?.id);
+        this.table3d.updateState(state, this.account?.id);
         this.myTurn = false;
     }
 
@@ -1714,7 +1720,7 @@ export class GameClient {
         const is3d = body.classList.toggle("mode-3d");
         body.classList.toggle("mode-2d", !is3d);
         document.getElementById("view-mode-toggle").textContent = is3d ? "2D" : "3D";
-        this.gameCharacters.setEnabled(is3d);
+        this.table3d.setEnabled(is3d);
     }
 
     requestBeginnerHintIfNeeded(force = false) {

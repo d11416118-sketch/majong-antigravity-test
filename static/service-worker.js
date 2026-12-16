@@ -1,4 +1,4 @@
-const CACHE_NAME = "tw-mahjong-pwa-v26";
+const CACHE_NAME = "tw-mahjong-pwa-v28";
 const SHELL_ASSETS = [
     "/",
     "/static/css/main.css",
@@ -9,7 +9,9 @@ const SHELL_ASSETS = [
     "/static/js/renderer.js",
     "/static/js/themes.js",
     "/static/js/lobby-character.js",
-    "/static/js/game-characters.js",
+    "/static/js/table-3d.js",
+    "/static/js/tile-models.js",
+    "/static/js/discard-hand.js",
     "/static/js/socket.io.js",
     "/static/vendor/three/three.module.js",
     "/static/vendor/three/addons/loaders/GLTFLoader.js",

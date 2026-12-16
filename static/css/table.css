@@ -147,8 +147,82 @@
     transition: opacity 180ms ease;
 }
 
-.mode-3d #game-characters-canvas.character-layer-ready {
+/* Real 3D table (three.js, static/js/table-3d.js). The DOM table keeps only the name
+   plates, placed over the 3D seats; if WebGL fails the tilted DOM table stays as before. */
+#table-stage.table3d-active #game-characters-canvas {
     opacity: 1;
+    pointer-events: auto;
+    touch-action: manipulation;
+}
+
+#table-stage.table3d-active #game-table {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    display: block;
+    width: auto;
+    min-width: 0;
+    height: auto;
+    min-height: 0;
+    border: 0;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    transform: none;
+    pointer-events: none;
+}
+
+#table-stage.table3d-active .seat {
+    position: static;
+    display: block;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    outline: none;
+}
+
+#table-stage.table3d-active .hand-row,
+#table-stage.table3d-active .meld-row,
+#table-stage.table3d-active .flower-row,
+#table-stage.table3d-active .discard-row,
+#table-stage.table3d-active #turn-indicator,
+#table-stage.table3d-active #last-discard {
+    display: none;
+}
+
+#table-stage.table3d-active .player-info {
+    position: absolute;
+    left: var(--label-x, 50%);
+    top: var(--label-y, 50%);
+    right: auto;
+    bottom: auto;
+    z-index: 1;
+    flex-wrap: nowrap;
+    width: auto;
+    max-width: min(46vw, 320px);
+    white-space: nowrap;
+    transform: translate(-50%, -50%);
+    background:
+        linear-gradient(90deg, var(--player-accent-soft), transparent 56%),
+        rgba(0, 0, 0, 0.55);
+}
+
+#table-stage.table3d-active .player-info strong {
+    flex-basis: auto;
+}
+
+#table-stage.table3d-active #table-center {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    display: block;
+    width: min(250px, 30%);
+}
+
+#table-stage.table3d-active .match-scoreboard {
+    width: 100%;
+    padding: 6px 8px;
+    background: rgba(8, 27, 23, 0.72);
 }
 
 #game-table {
