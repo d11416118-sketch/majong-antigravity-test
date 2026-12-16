@@ -1093,9 +1093,9 @@ class TestSocketRooms(unittest.TestCase):
         host.disconnect()
         guest.disconnect()
 
-    def test_room_chat_image_limit_allows_ten_mb_payloads(self):
-        self.assertEqual(app_module.CHAT_MAX_IMAGE_MB, 10)
-        self.assertEqual(app_module.CHAT_MAX_IMAGE_BYTES, 10 * 1024 * 1024)
+    def test_room_chat_image_limit_allows_two_mb_payloads(self):
+        self.assertEqual(app_module.CHAT_MAX_IMAGE_MB, 2)
+        self.assertEqual(app_module.CHAT_MAX_IMAGE_BYTES, 2 * 1024 * 1024)
         encoded_length = ((app_module.CHAT_MAX_IMAGE_BYTES + 2) // 3) * 4
         self.assertGreaterEqual(
             app_module.socketio.server.eio.max_http_buffer_size,

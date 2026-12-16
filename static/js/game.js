@@ -3,7 +3,7 @@ import { GameCharacters } from "./game-characters.js";
 import { THEMES, applyDocumentTheme, getTheme, normalizeThemeId } from "./themes.js";
 
 const BASE_TOKEN_KEY = "tw_mahjong_token";
-const CHAT_MAX_IMAGE_MB = 10;
+const CHAT_MAX_IMAGE_MB = 2;
 const CHAT_MAX_IMAGE_BYTES = CHAT_MAX_IMAGE_MB * 1024 * 1024;
 const MARK_VALUES = ["無", "1", "2", "3"];
 

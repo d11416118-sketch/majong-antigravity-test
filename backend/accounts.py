@@ -253,7 +253,12 @@ class AccountManager:
                 return None
             self._ensure_profile(conn, row["id"])
             profile = self._get_profile_row(conn, row["id"])
-        return self._profile_payload(profile) if profile else None
+        if not profile:
+            return None
+        data = self._profile_payload(profile)
+        fields = ("account_id", "username", "display_name", "rank_level", "rank_name",
+                  "rank_points", "games_played", "wins")
+        return {key: data[key] for key in fields}
 
     def get_reward_summary(self, account_id: str) -> Dict:
         today = self._today_key()
