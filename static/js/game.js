@@ -7,6 +7,33 @@ const CHAT_MAX_IMAGE_MB = 10;
 const CHAT_MAX_IMAGE_BYTES = CHAT_MAX_IMAGE_MB * 1024 * 1024;
 const MARK_VALUES = ["無", "1", "2", "3"];
 
+function testClientId(client) {
+    try {
+        if (/^p[1-4]$/.test(client)) {
+            const embedded = window.parent !== window;
+            const source = new URL(embedded ? window.parent.location.href : document.referrer);
+            if (source.origin !== window.location.origin || !["/test-clients", "/quad"].includes(source.pathname)) {
+                return null;
+            }
+            // Let the dashboard's standalone link identify its same-origin test page without an opener.
+            if (embedded) {
+                const link = window.frameElement?.closest(".client-panel")?.querySelector("header a");
+                if (link && link.href === window.location.href) {
+                    link.rel = "noopener";
+                    link.referrerPolicy = "same-origin";
+                }
+            }
+            return client;
+        }
+        if (/^[234]$/.test(client) && window.opener?.gameClient?.testWindows.get(window) === window.location.href) {
+            return client;
+        }
+    } catch {
+        // Cross-origin parents/openers and missing referrers are ordinary sessions.
+    }
+    return null;
+}
+
 export class GameClient {
     constructor(socket) {
         this.socket = socket;
@@ -37,9 +64,11 @@ export class GameClient {
         this.onlineRewardTimer = null;
         this.onlineRewardCountdownTimer = null;
         this.params = new URLSearchParams(window.location.search);
-        this.clientId = this.params.get("client");
+        this.clientId = testClientId(this.params.get("client"));
         this.tokenKey = this.clientId ? `${BASE_TOKEN_KEY}_${this.clientId}` : BASE_TOKEN_KEY;
-        this.autojoinRoomId = this.params.get("autojoin");
+        const roomId = this.params.get("autojoin");
+        this.autojoinRoomId = /^\d{6}$/.test(roomId) ? roomId : null;
+        this.testWindows = new WeakMap();
         this.didAutojoin = false;
         this.pendingTestRoom = false;
         this.pendingTestWindows = [];
@@ -47,7 +76,7 @@ export class GameClient {
         this.wakeLock = null;
         this.wakeLockPending = false;
 
-        if (this.params.get("fresh") === "1") {
+        if (this.clientId && this.params.get("fresh") === "1") {
             window.localStorage.removeItem(this.tokenKey);
         }
 
@@ -177,7 +206,7 @@ export class GameClient {
             this.startOnlineRewardHeartbeat();
             this.showView("home");
             this.requestHistory(true);
-            this.autoJoinFromUrl();
+            this.autoJoinFromUrl(data.active_room_id);
         });
 
         this.socket.on("auth_failed", () => {
@@ -409,11 +438,13 @@ export class GameClient {
         if (usernameInput && this.clientId && !usernameInput.value) {
             usernameInput.value = `test${this.clientId}_${Math.floor(Math.random() * 900 + 100)}`;
         }
+    }
 
-        const passwordInput = document.getElementById("input-password");
-        if (passwordInput && !passwordInput.value) {
-            passwordInput.value = "123456";
+    logoutAccount() {
+        if (this.socket.connected) {
+            this.socket.emit("logout_account");
         }
+        window.localStorage.removeItem(this.tokenKey);
     }
 
     login() {
@@ -533,10 +564,13 @@ export class GameClient {
             url.searchParams.set("fresh", "1");
 
             if (win && !win.closed) {
+                this.testWindows.set(win, url.href);
                 win.location.href = url.toString();
             } else {
                 const opened = window.open(url.toString(), `tw-mahjong-test-${clientId}`);
-                if (!opened) {
+                if (opened) {
+                    this.testWindows.set(opened, url.href);
+                } else {
                     blocked.push(clientId);
                 }
             }
@@ -550,13 +584,18 @@ export class GameClient {
         this.pendingTestWindows = [];
     }
 
-    autoJoinFromUrl() {
+    autoJoinFromUrl(activeRoomId) {
         if (!this.autojoinRoomId || this.didAutojoin) {
             return;
         }
         this.didAutojoin = true;
-        this.socket.emit("join_room", { room_id: this.autojoinRoomId });
-        this.renderer.showToast("登入後會自動加入測試房");
+        if (activeRoomId || this.roomId || ["GAME", "HAND_ENDED"].includes(this.latestState?.room_state)) {
+            this.renderer.showToast("你已在房間中，未加入邀請的房間");
+            return;
+        }
+        if (window.confirm(`要加入房間 ${this.autojoinRoomId}（底注未知，請先向房主確認）嗎？`)) {
+            this.socket.emit("join_room", { room_id: this.autojoinRoomId });
+        }
     }
 
     joinRoom() {
