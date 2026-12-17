@@ -32,6 +32,7 @@ export class Renderer {
         onRematch,
         onLeaveRoom,
         onSticker,
+        onSelectionChange,
     }) {
         this.onTileClick = onTileClick;
         this.onAction = onAction;
@@ -41,6 +42,7 @@ export class Renderer {
         this.onRematch = onRematch;
         this.onLeaveRoom = onLeaveRoom;
         this.onSticker = onSticker;
+        this.onSelectionChange = onSelectionChange;
         this.selectedTileIndex = null;
         this.recommendedTileIndex = null;
         this.myUid = null;
@@ -77,6 +79,7 @@ export class Renderer {
             tile.classList.toggle("selected", Number(tile.dataset.index) === index);
         });
         this.discardButton.disabled = index === null;
+        this.onSelectionChange?.();
     }
 
     setRecommendedTileIndex(index) {
@@ -84,6 +87,7 @@ export class Renderer {
         document.querySelectorAll(".tile.selectable").forEach((tile) => {
             tile.classList.toggle("recommended", Number(tile.dataset.index) === this.recommendedTileIndex);
         });
+        this.onSelectionChange?.();
     }
 
     setDiscardEnabled(enabled) {
@@ -321,6 +325,8 @@ export class Renderer {
     }
 
     async animateDiscard(event) {
+        // The 3D table animates its own tiles; the DOM tiles are hidden there.
+        if (document.getElementById("table-stage")?.classList.contains("table3d-active")) return;
         if (isTouchDevice() && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
         const seat = this.seatForPlayer(event.player_idx);
         if (!seat) return;
@@ -574,7 +580,7 @@ export class Renderer {
         const breakdown = data.score_breakdown?.breakdown || [];
         const rows = breakdown.map((item) => `<li><span>${escapeHtml(item.name)}</span><strong>+${item.value}</strong></li>`).join("");
         const resultTitle = data.winner_uid ? `${escapeHtml(data.winner_name)} 胡牌` : "流局";
-        const winTile = data.winning_tile ? `<div class="win-tile">${tileLabel(data.winning_tile)}</div>` : "";
+        const winTile = data.winning_tile ? `<div class="win-tile">${escapeHtml(tileLabel(data.winning_tile))}</div>` : "";
 
         const playerNames = new Map((this.lastState?.players || []).map((player) => [player.uid, player.name]));
         const scoreDeltas = data.score_deltas || {};

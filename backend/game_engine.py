@@ -409,7 +409,7 @@ class GameEngine:
                 raise ValueError("宣告聽牌後，明槓補牌不可自摸")
             if not can_hu(player.hand, None, len(player.melds)):
                 raise ValueError("牌型尚未完成，不能自摸")
-            return self._finish_hu({"uid": uid, "type": "HU", "tile": tile or self.last_drawn_tile or (player.hand[-1] if player.hand else None), "from_idx": player.idx, "is_zimo": True})
+            return self._finish_hu({"uid": uid, "type": "HU", "tile": self.last_drawn_tile or (player.hand[-1] if player.hand else None), "from_idx": player.idx, "is_zimo": True})
 
         if action_type in {"ANKANG", "BUKANG"} and self.must_discard_after_claim:
             raise ValueError("吃牌或碰牌後必須先打出一張牌")

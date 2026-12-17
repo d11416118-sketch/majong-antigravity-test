@@ -27,22 +27,11 @@ if not defined PYTHON_EXE (
 )
 
 if not defined PORT set "PORT=5001"
-set "GAME_URL=http://127.0.0.1:%PORT%/"
-
-powershell.exe -NoProfile -Command "$ProgressPreference='SilentlyContinue'; try { $response=Invoke-WebRequest -UseBasicParsing -Uri $env:GAME_URL -TimeoutSec 3; if($response.StatusCode -eq 200 -and $response.Content.Contains('static/js/socket.io.js')) { exit 0 } } catch {}; exit 1" >nul 2>nul
-if not errorlevel 1 (
-    echo Mahjong is already running: %GAME_URL%
-    start "" "%GAME_URL%"
-    exit /b 0
-)
 
 echo Starting Mahjong locally with: !PYTHON_EXE!
-echo Game URL: %GAME_URL%
 echo Keep this window open while playing. Press Ctrl+C to stop the server.
 
-start "" /b powershell.exe -NoProfile -WindowStyle Hidden -Command "$ProgressPreference='SilentlyContinue'; $url=$env:GAME_URL; foreach($attempt in 1..60) { try { $response=Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 2; if($response.StatusCode -eq 200 -and $response.Content.Contains('static/js/socket.io.js')) { Start-Process $url; break } } catch {}; Start-Sleep -Seconds 1 }" >nul 2>nul
-
-call "!PYTHON_EXE!" run_server.py
+call "!PYTHON_EXE!" -c "from desktop_app import run_browser_server; run_browser_server()"
 set "SERVER_EXIT=!ERRORLEVEL!"
 
 if not "!SERVER_EXIT!"=="0" (

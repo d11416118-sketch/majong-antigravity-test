@@ -3,8 +3,11 @@ import binascii
 import os
 import random
 import re
+import secrets
 import socket
-import string
+import threading
+from collections import OrderedDict
+from functools import wraps
 import sys
 import time
 from typing import Dict, List, Optional
@@ -26,7 +29,16 @@ from backend.match_state import MATCH_ENDED
 from backend.visible_ai import VisibleMahjongAI
 
 
-CHAT_MAX_IMAGE_MB = 10
+JOIN_FAILURE_LIMIT = 10
+JOIN_LOCK_SECONDS = 60
+JOIN_MAX_KEYS = 4096
+join_failures = OrderedDict()
+join_lock = threading.Lock()
+CHAT_MAX_IMAGE_MB = 2
+CHAT_ROOM_IMAGE_BYTES = 8 * 1024 * 1024
+CHAT_MESSAGE_SECONDS = 1
+CHAT_IMAGE_SECONDS = 10
+chat_lock = threading.Lock()
 CHAT_MAX_IMAGE_BYTES = CHAT_MAX_IMAGE_MB * 1024 * 1024
 CHAT_SOCKET_BUFFER_BYTES = 16 * 1024 * 1024
 
@@ -140,9 +152,12 @@ def is_bot_uid(uid: Optional[str]) -> bool:
 
 
 @socketio.on("register_account")
-def handle_register_account(data):
+def handle_register_account(data=None):
+    data = data if isinstance(data, dict) else {}
     try:
-        account = account_manager.register((data or {}).get("username", ""), (data or {}).get("password", ""))
+        account = account_manager.register(
+            data.get("username", ""), data.get("password", ""), source=request.remote_addr or request.sid
+        )
     except AccountError as exc:
         emit_error(str(exc))
         return
@@ -152,21 +167,37 @@ def handle_register_account(data):
 
 
 @socketio.on("login_account")
-def handle_login_account(data):
+def handle_login_account(data=None):
+    data = data if isinstance(data, dict) else {}
     try:
-        account = account_manager.login((data or {}).get("username", ""), (data or {}).get("password", ""))
+        account = account_manager.login(
+            data.get("username", ""), data.get("password", ""), source=request.remote_addr or request.sid
+        )
     except AccountError as exc:
         emit_error(str(exc))
         return
 
+    revoke_sockets(account["id"], keep_sid=request.sid)
     authenticate_socket(account)
     emit_auth_success(account)
     resume_active_room(account)
 
 
+@socketio.on("logout_account")
+def handle_logout_account(_data=None):
+    account = require_account()
+    if not account:
+        return
+    account_manager.logout(account["id"])
+    revoke_sockets(account["id"])
+    emit("logged_out", {})
+    emit_social_updates_to_online()
+
+
 @socketio.on("resume_session")
-def handle_resume_session(data):
-    account = account_manager.resume((data or {}).get("token", ""))
+def handle_resume_session(data=None):
+    token = data.get("token") if isinstance(data, dict) else None
+    account = account_manager.resume(token, source=request.remote_addr or request.sid)
     if not account:
         emit("auth_failed", {})
         return
@@ -176,22 +207,44 @@ def handle_resume_session(data):
     resume_active_room(account)
 
 
+# Keep seat checks and assignment together across concurrent socket events.
+if socketio.async_mode == "eventlet":
+    from eventlet.semaphore import Semaphore as SeatLock
+else:
+    SeatLock = threading.Lock
+
+seat_lock = SeatLock()
+
+
+def serialize_seating(handler):
+    @wraps(handler)
+    def wrapped(*args, **kwargs):
+        with seat_lock:
+            return handler(*args, **kwargs)
+    return wrapped
+
+
 @socketio.on("create_room")
-def handle_create_room(data):
+@serialize_seating
+def handle_create_room(data=None):
+    data = data if isinstance(data, dict) else {}
     account = require_account()
     if not account:
         return
 
-    active_room_id = rooms_by_uid.get(account["id"])
-    if active_room_id and active_room_id in rooms and rooms[active_room_id]["state"] != "ENDED":
+    fill_ai = data.get("fill_ai") is True
+    active_room_id = active_room_for(account["id"])
+    if active_room_id:
+        if fill_ai and not can_fill_ai(rooms[active_room_id], account["id"]):
+            return
         rejoin_room(account, active_room_id)
-        if bool((data or {}).get("fill_ai")) and rooms[active_room_id]["state"] == "LOBBY":
+        if fill_ai:
             fill_room_with_ai_bots(active_room_id)
         return
 
     remove_from_matchmaking(account["id"])
-    track_stats = bool((data or {}).get("track_stats"))
-    base_stake = parse_base_stake((data or {}).get("base_stake"))
+    track_stats = data.get("track_stats") is True
+    base_stake = parse_base_stake(data.get("base_stake"))
     room_id = create_room_state(
         mode="custom",
         host_uid=account["id"],
@@ -201,42 +254,77 @@ def handle_create_room(data):
 
     join_room_logic(account, room_id)
     emit("room_created", room_public_info(room_id))
-    if bool((data or {}).get("fill_ai")):
+    if fill_ai and can_fill_ai(rooms[room_id], account["id"]):
         fill_room_with_ai_bots(room_id)
 
 
 @socketio.on("fill_ai_bots")
-def handle_fill_ai_bots(_data):
+@serialize_seating
+def handle_fill_ai_bots(_data=None):
     account = require_account()
     if not account:
         return
 
     room = get_room_by_uid(account["id"])
     if not room:
-        emit_error("Join a room first")
+        emit_error("請先加入房間")
         return
 
-    room_id = room["game"].room_id
-    if room.get("mode") != "custom" or room.get("host_uid") != account["id"]:
-        emit_error("Only the custom-room host can add AI players")
-        return
+    if can_fill_ai(room, account["id"]):
+        fill_room_with_ai_bots(room["game"].room_id)
 
+
+def can_fill_ai(room: Dict, uid: str) -> bool:
+    if room.get("mode") != "custom" or room.get("host_uid") != uid:
+        emit_error("只有自訂房房主可以加入 AI 玩家")
+        return False
     if room["state"] != "LOBBY":
-        emit_error("Game already started")
-        return
+        emit_error("對局已開始")
+        return False
+    return True
 
-    fill_room_with_ai_bots(room_id)
+
+def active_room_for(uid: str) -> Optional[str]:
+    room_id = rooms_by_uid.get(uid)
+    if room_id in rooms and rooms[room_id]["state"] not in {ROOM_MATCH_ENDED, ROOM_DISSOLVED}:
+        return room_id
+    return None
+
+
+def room_lookup_error(uid, sid, room_id):
+    keys = (("account", uid), ("socket", sid))
+    with join_lock:
+        now = time.monotonic()
+        while join_failures and next(iter(join_failures.values()))[1] <= now:
+            join_failures.popitem(last=False)
+        if any(join_failures.get(key, (0,))[0] >= JOIN_FAILURE_LIMIT for key in keys):
+            return "嘗試次數過多，請稍後再試"
+        if isinstance(room_id, str) and len(room_id) == 6 and room_id in rooms:
+            return None
+        for key in keys:
+            count, _ = join_failures.pop(key, (0, 0))
+            join_failures[key] = (count + 1, now + JOIN_LOCK_SECONDS)
+        while len(join_failures) > JOIN_MAX_KEYS:
+            join_failures.popitem(last=False)
+        return "找不到房間"
 
 
 @socketio.on("join_room")
-def handle_join_room(data):
+@serialize_seating
+def handle_join_room(data=None):
     account = require_account()
     if not account:
         return
 
-    room_id = (data or {}).get("room_id")
-    if not room_id or room_id not in rooms:
-        emit_error("Room not found")
+    uid = account["id"]
+    room_id = data.get("room_id") if isinstance(data, dict) else None
+    active = active_room_for(uid)
+    if active and active != room_id:
+        emit_error("你已在其他房間，請先離開")
+        return
+    error = room_lookup_error(uid, request.sid, room_id)
+    if error:
+        emit_error(error)
         return
 
     room = rooms[room_id]
@@ -246,36 +334,71 @@ def handle_join_room(data):
         return
 
     if room["state"] != "LOBBY":
-        emit_error("Game already started")
+        emit_error("對局已開始")
         return
 
     if len(room["players"]) >= 4:
-        emit_error("Room is full")
+        emit_error("房間已滿")
         return
 
+    remove_from_matchmaking(uid)
     join_room_logic(account, room_id)
+
+
+@socketio.on("player_look")
+def handle_player_look(data=None):
+    account = socket_accounts.get(request.sid)
+    if not account or not isinstance(data, dict):
+        return
+    uid = account["id"]
+    room_id = active_room_for(uid)
+    if not room_id or data.get("room_id") != room_id:
+        return
+    room = rooms[room_id]
+    if room["state"] not in ("GAME", "HAND_ENDED"):
+        return
+    player = next((p for p in room["players"] if p["uid"] == uid and p.get("connected")), None)
+    yaw, pitch = data.get("yaw"), data.get("pitch")
+    if not player or not all(type(v) in (int, float) and -1 <= v <= 1 for v in (yaw, pitch)):
+        return
+    now = time.monotonic()
+    if now - player.get("look_time", -1) < 0.05:
+        return
+    player["look_time"] = now
+    player["look"] = dict(room_id=room_id, uid=uid, yaw=yaw, pitch=pitch)
+    socketio.emit("player_look", player["look"], to=room_id, skip_sid=request.sid)
 
 
 @socketio.on("disconnect")
 def handle_disconnect(_reason=None):
-    account = socket_accounts.pop(request.sid, None)
-    if not account:
-        return
+    if request.sid in socket_accounts:
+        detach_socket(request.sid)
+        emit_social_updates_to_online()
 
-    remove_from_matchmaking(account["id"])
-    unregister_online_socket(account["id"], request.sid)
-    emit_social_updates_to_online()
 
-    room_id = rooms_by_uid.get(account["id"])
-    if not room_id or room_id not in rooms:
-        return
+def detach_socket(sid: str, *, revoke=False, replacing=False) -> None:
+    uid = socket_accounts.pop(sid)["id"]
+    if revoke:
+        for room in socketio.server.rooms(sid, namespace="/"):
+            if room != sid:
+                socketio.server.leave_room(sid, room, namespace="/")
+    unregister_online_socket(uid, sid)
+    if uid not in online_sessions or any(item["sid"] == sid for item in matchmaking_queue):
+        remove_from_matchmaking(uid)
 
-    # Reconnects can briefly leave more than one live socket for an account.
-    # Start only this player's grace period after its final socket is gone.
-    if account["id"] in online_account_ids():
-        return
+    room_id = rooms_by_uid.get(uid)
+    if room_id in rooms and uid not in online_sessions and not replacing:
+        if revoke:
+            set_player_connected(room_id, uid, False)
+        schedule_player_offline(room_id, uid)
 
-    schedule_player_offline(room_id, account["id"])
+
+def revoke_sockets(uid: str, keep_sid: Optional[str] = None) -> None:
+    for sid in list(online_sessions.get(uid, {}).get("sids", ())):
+        if sid != keep_sid:
+            detach_socket(sid, revoke=True, replacing=keep_sid is not None)
+            if sid != request.sid:
+                socketio.emit("auth_failed", {}, to=sid)
 
 
 @socketio.on("set_ai_enabled")
@@ -521,13 +644,16 @@ def handle_leave_ranked(_data):
 
 
 @socketio.on("request_history")
-def handle_request_history(data):
+def handle_request_history(data=None):
     account = require_account()
     if not account:
         return
 
-    username = str((data or {}).get("username") or "").strip()
-    if username:
+    username = data.get("username", "") if isinstance(data, dict) else ""
+    if not isinstance(username, str):
+        emit_error("帳號格式錯誤")
+        return
+    if username.strip():
         try:
             profile = account_manager.get_public_profile_by_username(username)
         except AccountError as exc:
@@ -683,31 +809,59 @@ def handle_remove_friend(data):
 
 
 @socketio.on("chat_send")
-def handle_chat_send(data):
+def handle_chat_send(data=None):
     account = require_account()
     if not account:
         return
 
     room = get_room_by_uid(account["id"])
     if not room:
-        emit_error("Join a room first")
+        emit_error("請先加入房間")
         return
 
-    try:
-        message = build_chat_message(room, account, data if isinstance(data, dict) else {})
-    except ValueError as exc:
-        emit_error(str(exc))
+    data = data if isinstance(data, dict) else {}
+    kind = data.get("kind", "text")
+    if not isinstance(kind, str) or len(kind) > 16 or any(
+        not isinstance(data.get(field, ""), str) for field in ("text", "caption", "sticker_id")
+    ):
+        emit_error("訊息格式錯誤")
         return
-
-    messages = room.setdefault("chat_messages", [])
-    messages.append(message)
-    if len(messages) > CHAT_MAX_MESSAGES:
-        del messages[:-CHAT_MAX_MESSAGES]
+    channel = "image" if kind.strip().lower() == "image" else "message"
+    with chat_lock:
+        now = time.monotonic()
+        deadlines = room.setdefault("chat_deadlines", {})
+        key = (account["id"], channel)
+        if deadlines.get(key, 0) > now:
+            error = "傳送過於頻繁，請稍後再試"
+        else:
+            deadlines[key] = now + (CHAT_IMAGE_SECONDS if channel == "image" else CHAT_MESSAGE_SECONDS)
+            try:
+                message = build_chat_message(room, account, data)
+            except ValueError as exc:
+                error = str(exc)
+            else:
+                error = None
+                messages = room.setdefault("chat_messages", [])
+                messages.append(message)
+                del messages[:-CHAT_MAX_MESSAGES]
+                remaining = CHAT_ROOM_IMAGE_BYTES
+                for entry in reversed(messages):
+                    if "image" in entry:
+                        remaining -= len(entry["image"]["data_url"])
+                        if remaining < 0:
+                            entry.pop("image")
+                            entry.update(kind="text", text=entry.pop("caption", "") or "（圖片已移除）")
+    if error:
+        emit_error(error)
+        return
 
     socketio.emit("chat_message", message, room=room["game"].room_id)
 
 
 def authenticate_socket(account: Dict) -> None:
+    previous = socket_accounts.get(request.sid)
+    if previous and previous["id"] != account["id"]:
+        detach_socket(request.sid, revoke=True)
     socket_accounts[request.sid] = account
     join_room(account["id"])
     register_online_socket(account["id"], request.sid)
@@ -733,7 +887,7 @@ def emit_auth_success(account: Dict) -> None:
 def require_account() -> Optional[Dict]:
     account = socket_accounts.get(request.sid)
     if not account:
-        emit_error("Please login first")
+        emit_error("請先登入")
     return account
 
 
@@ -842,6 +996,9 @@ def rejoin_room(account: Dict, room_id: str) -> None:
 
     room = rooms[room_id]
     emit("rejoin_success", {"room_id": room_id, "state": room["state"]})
+    for player in room["players"]:
+        if player.get("look"):
+            emit("player_look", player["look"])
     emit_lobby_update(room_id)
     emit_chat_history(room_id, account["id"])
     if room["state"] == "GAME":
@@ -868,7 +1025,7 @@ def rejoin_room(account: Dict, room_id: str) -> None:
 
 def generate_room_id() -> str:
     while True:
-        room_id = "".join(random.choices(string.digits, k=6))
+        room_id = f"{secrets.randbelow(1_000_000):06d}"
         if room_id not in rooms:
             return room_id
 
@@ -946,7 +1103,7 @@ def prepare_round_tracking(room_id: str) -> None:
 def parse_base_stake(value) -> int:
     try:
         stake = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         stake = DEFAULT_BASE_STAKE
     return max(1, min(999, stake))
 
@@ -966,13 +1123,14 @@ def room_public_info(room_id: str) -> Dict:
     }
 
 
+@serialize_seating
 def join_matchmaking_queue(account: Dict, queue_mode: str) -> None:
     if queue_mode not in QUEUE_MODES:
         emit_error("Unknown queue")
         return
 
-    active_room_id = rooms_by_uid.get(account["id"])
-    if active_room_id and active_room_id in rooms and rooms[active_room_id]["state"] != "ENDED":
+    active_room_id = active_room_for(account["id"])
+    if active_room_id:
         rejoin_room(account, active_room_id)
         return
 
@@ -1049,6 +1207,10 @@ def emit_matchmaking_status(queue_mode: Optional[str] = None) -> None:
 def maybe_start_matched_room(queue_mode: Optional[str] = None) -> None:
     modes = [queue_mode] if queue_mode else list(QUEUE_MODES)
     for mode in modes:
+        matchmaking_queue[:] = [
+            item for item in matchmaking_queue
+            if item.get("mode", "matchmaking") != mode or not active_room_for(item["account"]["id"])
+        ]
         while queue_count(mode) >= 4:
             batch = [item for item in matchmaking_queue if item.get("mode", "matchmaking") == mode][:4]
             for item in batch:
@@ -1211,14 +1373,14 @@ def build_chat_message(room: Dict, account: Dict, data: Dict) -> Dict:
     if kind == "text":
         text = str(data.get("text") or "").strip()
         if not text:
-            raise ValueError("Message is empty")
+            raise ValueError("訊息不能為空白")
         message["text"] = text[:CHAT_MAX_TEXT_LENGTH]
         return message
 
     if kind == "sticker":
         sticker_id = str(data.get("sticker_id") or "").strip()
         if sticker_id not in CHAT_STICKERS:
-            raise ValueError("Sticker is not available")
+            raise ValueError("無法使用此貼圖")
         message["sticker_id"] = sticker_id
         message["sticker_label"] = CHAT_STICKERS[sticker_id]
         return message
@@ -1231,32 +1393,35 @@ def build_chat_message(room: Dict, account: Dict, data: Dict) -> Dict:
             message["caption"] = caption[:CHAT_MAX_TEXT_LENGTH]
         return message
 
-    raise ValueError("Unsupported chat message")
+    raise ValueError("不支援此訊息類型")
 
 
 def validate_chat_image(image: Dict) -> Dict:
     if not isinstance(image, dict):
-        raise ValueError("Image data is invalid")
+        raise ValueError("圖片資料無效")
 
-    data_url = str(image.get("data_url") or "")
+    data_url = image.get("data_url")
+    if not isinstance(data_url, str) or len(data_url) > 32 + 4 * ((CHAT_MAX_IMAGE_BYTES + 2) // 3):
+        raise ValueError(f"圖片需為 {CHAT_MAX_IMAGE_MB} MB 以下")
     match = DATA_URL_PATTERN.match(data_url)
     if not match:
-        raise ValueError("Only PNG, JPEG, GIF, or WebP images are supported")
+        raise ValueError("只支援 PNG、JPEG、GIF、WebP 圖片")
 
     mime_type, raw_base64 = match.groups()
     if mime_type not in CHAT_ALLOWED_IMAGE_TYPES:
-        raise ValueError("Image type is not supported")
+        raise ValueError("不支援此圖片格式")
 
     compact_base64 = re.sub(r"\s+", "", raw_base64)
     try:
         decoded = base64.b64decode(compact_base64, validate=True)
     except binascii.Error as exc:
-        raise ValueError("Image data is invalid") from exc
+        raise ValueError("圖片資料無效") from exc
 
-    if len(decoded) > CHAT_MAX_IMAGE_BYTES:
-        raise ValueError(f"Image must be {CHAT_MAX_IMAGE_MB} MB or smaller")
+    if not decoded or len(decoded) > CHAT_MAX_IMAGE_BYTES:
+        raise ValueError(f"圖片需為 {CHAT_MAX_IMAGE_MB} MB 以下")
 
-    name = str(image.get("name") or "image").strip()[:80]
+    name = image.get("name")
+    name = name.strip()[:80] if isinstance(name, str) else "image"
     return {
         "data_url": f"data:{mime_type};base64,{compact_base64}",
         "mime_type": mime_type,
@@ -1921,6 +2086,9 @@ def set_player_connected(room_id: str, uid: str, connected: bool) -> None:
             was_auto_play = bool(player.get("auto_play_enabled"))
             player["connection_seq"] = int(player.get("connection_seq", 0)) + 1
             player["connected"] = bool(connected)
+            if not connected and player.pop("look", None):
+                player.pop("look_time", None)
+                socketio.emit("player_look", dict(room_id=room_id, uid=uid, yaw=0, pitch=0), to=room_id)
             player["offline_deadline"] = None
             if connected:
                 player["auto_play_enabled"] = False

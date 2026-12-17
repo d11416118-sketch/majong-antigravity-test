@@ -136,6 +136,65 @@
     perspective: 1200px;
 }
 
+#table-stage.has-scenery {
+    background: linear-gradient(#04151b45, #04151b88), var(--scenery) center / cover no-repeat;
+}
+
+#background-dialog {
+    width: min(820px, 94vw);
+    max-height: 90dvh;
+    margin: auto;
+    padding: clamp(14px, 3vw, 24px);
+    border: 1px solid #cfa76070;
+    border-radius: 18px;
+    background: #12201f;
+    color: #fff9eb;
+}
+
+#background-dialog::backdrop { background: #050a0db8; }
+#background-dialog form { display: flex; align-items: center; justify-content: space-between; }
+#background-dialog h2 { margin: 0; font-size: 21px; }
+#background-dialog p { margin: 4px 0 16px; color: #c1cdca; font-size: 14px; }
+#background-dialog form button { background: transparent; color: inherit; padding: 6px 12px; }
+#background-options {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+}
+
+#background-options button {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    aspect-ratio: 1.65;
+    padding: 10px;
+    border: 2px solid transparent;
+    border-radius: 10px;
+    background: linear-gradient(transparent 30%, #030909dc), var(--thumb, linear-gradient(#236654, #15382f)) center / cover no-repeat;
+    background-origin: border-box;
+    color: white;
+    font-size: 15px;
+    text-shadow: 0 1px 4px #000;
+}
+
+#background-options button:hover { border-color: #fff9eb; }
+#background-options button[aria-pressed="true"] { border-color: var(--gold); }
+#background-options button[aria-pressed="true"]::after {
+    content: "✓";
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    border-radius: 50%;
+    width: 23px;
+    line-height: 23px;
+    background: var(--gold);
+    color: #15231e;
+    text-shadow: none;
+}
+@media (max-width: 620px) {
+    #background-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 #game-characters-canvas {
     position: absolute;
     inset: 0;
@@ -147,8 +206,82 @@
     transition: opacity 180ms ease;
 }
 
-.mode-3d #game-characters-canvas.character-layer-ready {
+/* Real 3D table (three.js, static/js/table-3d.js). The DOM table keeps only the name
+   plates, placed over the 3D seats; if WebGL fails the tilted DOM table stays as before. */
+#table-stage.table3d-active #game-characters-canvas {
     opacity: 1;
+    pointer-events: auto;
+    touch-action: none;
+}
+
+#table-stage.table3d-active #game-table {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    display: block;
+    width: auto;
+    min-width: 0;
+    height: auto;
+    min-height: 0;
+    border: 0;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    transform: none;
+    pointer-events: none;
+}
+
+#table-stage.table3d-active .seat {
+    position: static;
+    display: block;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    outline: none;
+}
+
+#table-stage.table3d-active .hand-row,
+#table-stage.table3d-active .meld-row,
+#table-stage.table3d-active .flower-row,
+#table-stage.table3d-active .discard-row,
+#table-stage.table3d-active #turn-indicator,
+#table-stage.table3d-active #last-discard {
+    display: none;
+}
+
+#table-stage.table3d-active .player-info {
+    position: absolute;
+    left: var(--label-x, 50%);
+    top: var(--label-y, 50%);
+    right: auto;
+    bottom: auto;
+    z-index: 1;
+    flex-wrap: nowrap;
+    width: auto;
+    max-width: min(46vw, 320px);
+    white-space: nowrap;
+    transform: translate(-50%, -50%);
+    background:
+        linear-gradient(90deg, var(--player-accent-soft), transparent 56%),
+        rgba(0, 0, 0, 0.55);
+}
+
+#table-stage.table3d-active .player-info strong {
+    flex-basis: auto;
+}
+
+#table-stage.table3d-active #table-center {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    display: block;
+    width: min(250px, 30%);
+}
+
+#table-stage.table3d-active .match-scoreboard {
+    width: 100%;
+    padding: 6px 8px;
+    background: rgba(8, 27, 23, 0.72);
 }
 
 #game-table {

@@ -1,11 +1,76 @@
 import { Renderer } from "./renderer.js";
-import { GameCharacters } from "./game-characters.js";
+import { Table3D } from "./table-3d.js";
 import { THEMES, applyDocumentTheme, getTheme, normalizeThemeId } from "./themes.js";
 
 const BASE_TOKEN_KEY = "tw_mahjong_token";
-const CHAT_MAX_IMAGE_MB = 10;
+const CHAT_MAX_IMAGE_MB = 2;
 const CHAT_MAX_IMAGE_BYTES = CHAT_MAX_IMAGE_MB * 1024 * 1024;
 const MARK_VALUES = ["無", "1", "2", "3"];
+
+function bindTableBackgrounds() {
+    const scenes = new Map([
+        ["mountains", "山巒雲海"], ["ocean", "蔚藍海岸"], ["snow", "雪峰晨曦"],
+        ["city", "台北夜景"], ["forest", "森林光影"], ["lake", "秋楓湖畔"],
+        ["aurora", "極光峽灣"], ["sakura", "櫻花庭園"], ["desert", "沙漠落日"],
+        ["waterfall", "雨林瀑布"], ["default", "跟隨主題"],
+    ]);
+    const key = "tw_mahjong_background";
+    const dialog = document.getElementById("background-dialog");
+    const options = document.getElementById("background-options");
+    const stage = document.getElementById("table-stage");
+    function apply(id) {
+        stage.style.setProperty("--scenery", id === "default" ? "" : `url("/static/backgrounds/${id}.webp")`);
+        stage.classList.toggle("has-scenery", id !== "default");
+        document.getElementById("background-name").textContent = scenes.get(id);
+        for (const button of options.children) {
+            button.setAttribute("aria-pressed", String(button.value === id));
+        }
+    }
+    for (const [id, label] of scenes) {
+        const button = document.createElement("button");
+        button.value = id;
+        button.textContent = label;
+        if (id !== "default") button.style.setProperty("--thumb", `url("/static/backgrounds/thumbs/${id}.webp")`);
+        button.addEventListener("click", () => {
+            apply(id);
+            localStorage.setItem(key, id);
+            dialog.close();
+        });
+        options.append(button);
+    }
+    const saved = localStorage.getItem(key);
+    apply(scenes.has(saved) ? saved : "default");
+    document.querySelectorAll("[data-background-picker]").forEach((button) => {
+        button.addEventListener("click", () => dialog.showModal());
+    });
+}
+
+function testClientId(client) {
+    try {
+        if (/^p[1-4]$/.test(client)) {
+            const embedded = window.parent !== window;
+            const source = new URL(embedded ? window.parent.location.href : document.referrer);
+            if (source.origin !== window.location.origin || !["/test-clients", "/quad"].includes(source.pathname)) {
+                return null;
+            }
+            // Let the dashboard's standalone link identify its same-origin test page without an opener.
+            if (embedded) {
+                const link = window.frameElement?.closest(".client-panel")?.querySelector("header a");
+                if (link && link.href === window.location.href) {
+                    link.rel = "noopener";
+                    link.referrerPolicy = "same-origin";
+                }
+            }
+            return client;
+        }
+        if (/^[234]$/.test(client) && window.opener?.gameClient?.testWindows.get(window) === window.location.href) {
+            return client;
+        }
+    } catch {
+        // Cross-origin parents/openers and missing referrers are ordinary sessions.
+    }
+    return null;
+}
 
 export class GameClient {
     constructor(socket) {
@@ -37,9 +102,11 @@ export class GameClient {
         this.onlineRewardTimer = null;
         this.onlineRewardCountdownTimer = null;
         this.params = new URLSearchParams(window.location.search);
-        this.clientId = this.params.get("client");
+        this.clientId = testClientId(this.params.get("client"));
         this.tokenKey = this.clientId ? `${BASE_TOKEN_KEY}_${this.clientId}` : BASE_TOKEN_KEY;
-        this.autojoinRoomId = this.params.get("autojoin");
+        const roomId = this.params.get("autojoin");
+        this.autojoinRoomId = /^\d{6}$/.test(roomId) ? roomId : null;
+        this.testWindows = new WeakMap();
         this.didAutojoin = false;
         this.pendingTestRoom = false;
         this.pendingTestWindows = [];
@@ -47,7 +114,7 @@ export class GameClient {
         this.wakeLock = null;
         this.wakeLockPending = false;
 
-        if (this.params.get("fresh") === "1") {
+        if (this.clientId && this.params.get("fresh") === "1") {
             window.localStorage.removeItem(this.tokenKey);
         }
 
@@ -60,12 +127,24 @@ export class GameClient {
             onRematch: () => this.requestRematch(),
             onLeaveRoom: (queueMode) => this.leaveRoom(queueMode),
             onSticker: (stickerId) => this.sendSticker(stickerId),
+            onSelectionChange: () => this.table3d?.refreshSelection(),
         });
-        this.gameCharacters = new GameCharacters({
+        this.table3d = new Table3D({
             canvas: document.getElementById("game-characters-canvas"),
             stage: document.getElementById("table-stage"),
+            onLook: (yaw, pitch) => {
+                if (this.roomId && this.socket.connected) {
+                    this.socket.emit("player_look", { room_id: this.roomId, yaw, pitch });
+                }
+            },
+            onTileClick: (index) => this.selectTile(index),
+            getSelection: () => ({
+                selected: this.renderer.selectedTileIndex,
+                recommended: this.renderer.recommendedTileIndex,
+            }),
         });
 
+        bindTableBackgrounds();
         this.bindDom();
         this.bindSocket();
         this.applyUrlHints();
@@ -151,6 +230,11 @@ export class GameClient {
     }
 
     bindSocket() {
+        this.socket.on("player_look", (pose) => {
+            if (pose.room_id === this.roomId && pose.uid !== this.account?.id) {
+                this.table3d.setLook(pose.uid, pose.yaw, pose.pitch);
+            }
+        });
         this.socket.on("connect", () => {
             const token = window.localStorage.getItem(this.tokenKey);
             if (token) {
@@ -177,7 +261,7 @@ export class GameClient {
             this.startOnlineRewardHeartbeat();
             this.showView("home");
             this.requestHistory(true);
-            this.autoJoinFromUrl();
+            this.autoJoinFromUrl(data.active_room_id);
         });
 
         this.socket.on("auth_failed", () => {
@@ -409,11 +493,13 @@ export class GameClient {
         if (usernameInput && this.clientId && !usernameInput.value) {
             usernameInput.value = `test${this.clientId}_${Math.floor(Math.random() * 900 + 100)}`;
         }
+    }
 
-        const passwordInput = document.getElementById("input-password");
-        if (passwordInput && !passwordInput.value) {
-            passwordInput.value = "123456";
+    logoutAccount() {
+        if (this.socket.connected) {
+            this.socket.emit("logout_account");
         }
+        window.localStorage.removeItem(this.tokenKey);
     }
 
     login() {
@@ -533,10 +619,13 @@ export class GameClient {
             url.searchParams.set("fresh", "1");
 
             if (win && !win.closed) {
+                this.testWindows.set(win, url.href);
                 win.location.href = url.toString();
             } else {
                 const opened = window.open(url.toString(), `tw-mahjong-test-${clientId}`);
-                if (!opened) {
+                if (opened) {
+                    this.testWindows.set(opened, url.href);
+                } else {
                     blocked.push(clientId);
                 }
             }
@@ -550,13 +639,18 @@ export class GameClient {
         this.pendingTestWindows = [];
     }
 
-    autoJoinFromUrl() {
+    autoJoinFromUrl(activeRoomId) {
         if (!this.autojoinRoomId || this.didAutojoin) {
             return;
         }
         this.didAutojoin = true;
-        this.socket.emit("join_room", { room_id: this.autojoinRoomId });
-        this.renderer.showToast("登入後會自動加入測試房");
+        if (activeRoomId || this.roomId || ["GAME", "HAND_ENDED"].includes(this.latestState?.room_state)) {
+            this.renderer.showToast("你已在房間中，未加入邀請的房間");
+            return;
+        }
+        if (window.confirm(`要加入房間 ${this.autojoinRoomId}（底注未知，請先向房主確認）嗎？`)) {
+            this.socket.emit("join_room", { room_id: this.autojoinRoomId });
+        }
     }
 
     joinRoom() {
@@ -1048,6 +1142,8 @@ export class GameClient {
     }
 
     showView(name) {
+        if (name === "home") this.table3d.clearLooks();
+        document.getElementById("background-dialog").close();
         document.querySelectorAll(".view, .game-view").forEach((view) => view.classList.add("hidden"));
         document.getElementById(`view-${name}`).classList.remove("hidden");
         document.body.classList.toggle("in-game-view", name === "game");
@@ -1223,8 +1319,8 @@ export class GameClient {
         this.latestStateSeq = Math.max(this.latestStateSeq, this.stateSeq(state));
         this.latestState = state;
         this.renderer.renderState(state);
-        this.gameCharacters.updateState(state, this.account?.id);
-        this.gameCharacters.setEnabled(document.body.classList.contains("mode-3d"));
+        this.table3d.updateState(state, this.account?.id);
+        this.table3d.setEnabled(document.body.classList.contains("mode-3d"));
         // History and tile tracker are ~250 elements: only rebuild them while the panel is open.
         if (this.infoPanelOpen) {
             this.renderer.renderKnowledge(state.knowledge, this.trackerMarks);
@@ -1351,7 +1447,7 @@ export class GameClient {
         this.latestStateSeq = eventStateSeq;
         this.latestState = state;
         this.renderer.renderState(state);
-        this.gameCharacters.updateState(state, this.account?.id);
+        this.table3d.updateState(state, this.account?.id);
 
         if (event.player_uid === this.account?.id) {
             this.myTurn = false;
@@ -1485,7 +1581,7 @@ export class GameClient {
         };
         this.latestState = state;
         this.renderer.renderState(state);
-        this.gameCharacters.updateState(state, this.account?.id);
+        this.table3d.updateState(state, this.account?.id);
         this.myTurn = false;
     }
 
@@ -1675,7 +1771,7 @@ export class GameClient {
         const is3d = body.classList.toggle("mode-3d");
         body.classList.toggle("mode-2d", !is3d);
         document.getElementById("view-mode-toggle").textContent = is3d ? "2D" : "3D";
-        this.gameCharacters.setEnabled(is3d);
+        this.table3d.setEnabled(is3d);
     }
 
     requestBeginnerHintIfNeeded(force = false) {
